@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>BLE 通信の実験</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 24px; max-width: 720px; }
+  button { font-size: 18px; padding: 8px 20px; }
+  table { border-collapse: collapse; margin-top: 16px; }
+  td { padding: 4px 16px 4px 0; font-variant-numeric: tabular-nums; }
+  td:first-child { color: #555; }
+  canvas { border: 1px solid #ccc; margin-top: 16px; }
+  #log { color: #a00; }
+</style>
+</head>
+<body>
+<h1>BLE 通信の実験</h1>
+<p>Arduino(TrayTest)から、模擬の角度を受け取る。Chrome で、このページを localhost から開く。</p>
+<button id="connect">接続する</button> <button id="reset">集計をリセット</button>
+<p id="log"></p>
+<table>
+  <tr><td>状態</td><td id="state">未接続</td></tr>
+  <tr><td>受信回数 / 秒</td><td id="rate">-</td></tr>
+  <tr><td>欠けたパケット</td><td id="lost">0</td></tr>
+  <tr><td>最大の受信間隔(ms)</td><td id="gap">-</td></tr>
+  <tr><td>最新の角度(°)</td><td id="angle">-</td></tr>
+  <tr><td>30° 以上の瞬間を検出した回数</td><td id="spikes">0</td></tr>
+  <tr><td>経過時間(10秒ごとに1回、瞬間的な傾きが出る)</td><td id="elapsed">-</td></tr>
+</table>
+<canvas id="plot" width="700" height="220"></canvas>
+<script>
+const SERVICE = '19b10000-e8f2-537e-4f6c-d104768a1214';
+const CHAR = '19b10001-e8f2-537e-4f6c-d104768a1214';
+const SPIKE_DEG = 30;
+const $ = id => document.getElementById(id);
+let lastSeq = null, lastTime = null, maxGap = 0, lost = 0, spikes = 0, startTime = null;
+let stamps = [], history = [];
+
+function reset() { lastSeq = null; lastTime = null; maxGap = 0; lost = 0; spikes = 0; startTime = performance.now(); stamps = []; history = []; render(); }
+
+function onPacket(ev) {
+  const now = performance.now();
+  const v = ev.target.value;
+  const seq = v.getUint16(0, true);
+  const angle = v.getInt16(2, true) / 100;
+  const minA = v.getInt16(4, true) / 100;
+  const maxA = v.getInt16(6, true) / 100;
+  if (lastSeq !== null) {
+    const diff = (seq - lastSeq + 65536) % 65536;
+    if (diff > 1) lost += diff - 1;
+  }
+  if (lastTime !== null) maxGap = Math.max(maxGap, now - lastTime);
+  if (Math.max(Math.abs(minA), Math.abs(maxA)) >= SPIKE_DEG && lastSeq !== null) {
+    // 直近2区間の最大・最小を送るので、同じ傾きが連続する2つのパケットに現れる。間をあけて数える
+    if (!history.length || now - history[history.length - 1].spikeAt > 1000) spikes++;
+  }
+  lastSeq = seq; lastTime = now;
+  stamps.push(now);
+  while (stamps.length && now - stamps[0] > 1000) stamps.shift();
+  const last = history[history.length - 1];
+  const spikeAt = (Math.max(Math.abs(minA), Math.abs(maxA)) >= SPIKE_DEG) ? now : (last ? last.spikeAt : 0);
+  history.push({ t: now, angle, minA, maxA, spikeAt });
+  if (history.length > 300) history.shift();
+  $('angle').textContent = angle.toFixed(2);
+  render();
+}
+
+function render() {
+  $('rate').textContent = stamps.length || '-';
+  $('lost').textContent = lost;
+  $('gap').textContent = maxGap ? maxGap.toFixed(0) : '-';
+  $('spikes').textContent = spikes;
+  $('elapsed').textContent = startTime ? ((performance.now() - startTime) / 1000).toFixed(0) + ' 秒' : '-';
+  const c = $('plot').getContext('2d');
+  c.clearRect(0, 0, 700, 220);
+  c.strokeStyle = '#ddd'; c.beginPath(); c.moveTo(0, 110); c.lineTo(700, 110); c.stroke();
+  const scale = 100 / 50; // ±50° を表示
+  const drawLine = (key, color) => {
+    c.strokeStyle = color; c.beginPath();
+    history.forEach((p, i) => { const x = i * 700 / 300, y = 110 - p[key] * scale; i ? c.lineTo(x, y) : c.moveTo(x, y); });
+    c.stroke();
+  };
+  drawLine('maxA', '#e0a'); drawLine('minA', '#0ae'); drawLine('angle', '#222');
+}
+
+$('reset').onclick = reset;
+$('connect').onclick = async () => {
+  try {
+    $('log').textContent = '';
+    const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
+    dev.addEventListener('gattserverdisconnected', () => { $('state').textContent = '切断された'; });
+    $('state').textContent = '接続中...';
+    const server = await dev.gatt.connect();
+    const svc = await server.getPrimaryService(SERVICE);
+    const ch = await svc.getCharacteristic(CHAR);
+    ch.addEventListener('characteristicvaluechanged', onPacket);
+    await ch.startNotifications();
+    reset();
+    $('state').textContent = '接続済み';
+  } catch (e) {
+    $('log').textContent = 'エラー: ' + e.message;
+    $('state').textContent = '未接続';
+  }
+};
+setInterval(() => { if (startTime) render(); }, 500);
+</script>
+</body>
+</html>
