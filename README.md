@@ -78,4 +78,4 @@ docs/      仕様・タスク・メモ
 
 ## 生成AIとの対話履歴
 
-(共有リンクをここに貼る)
+(https://claude.ai/share/cc16da65-fd74-470b-850b-833f6c1bd3ff)
