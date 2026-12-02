@@ -33,10 +33,10 @@ const SERVICE = '19b10000-e8f2-537e-4f6c-d104768a1214';
 const CHAR = '19b10001-e8f2-537e-4f6c-d104768a1214';
 const SPIKE_DEG = 30;
 const $ = id => document.getElementById(id);
-let lastSeq = null, lastTime = null, maxGap = 0, lost = 0, spikes = 0, startTime = null;
+let lastSeq = null, lastTime = null, maxGap = 0, lost = 0, spikes = 0, lastSpike = -1e9, startTime = null;
 let stamps = [], history = [];
 
-function reset() { lastSeq = null; lastTime = null; maxGap = 0; lost = 0; spikes = 0; startTime = performance.now(); stamps = []; history = []; render(); }
+function reset() { lastSeq = null; lastTime = null; maxGap = 0; lost = 0; spikes = 0; lastSpike = -1e9; startTime = performance.now(); stamps = []; history = []; render(); }
 
 function onPacket(ev) {
   const now = performance.now();
@@ -50,16 +50,16 @@ function onPacket(ev) {
     if (diff > 1) lost += diff - 1;
   }
   if (lastTime !== null) maxGap = Math.max(maxGap, now - lastTime);
-  if (Math.max(Math.abs(minA), Math.abs(maxA)) >= SPIKE_DEG && lastSeq !== null) {
-    // 直近2区間の最大・最小を送るので、同じ傾きが連続する2つのパケットに現れる。間をあけて数える
-    if (!history.length || now - history[history.length - 1].spikeAt > 1000) spikes++;
+  const isSpike = Math.max(Math.abs(minA), Math.abs(maxA)) >= SPIKE_DEG;
+  if (isSpike) {
+    // 直近2区間の最大・最小を送るので、同じ傾きが連続する複数のパケットに現れる。1秒以上あけて数える
+    if (now - lastSpike > 1000) spikes++;
+    lastSpike = now;
   }
   lastSeq = seq; lastTime = now;
   stamps.push(now);
   while (stamps.length && now - stamps[0] > 1000) stamps.shift();
-  const last = history[history.length - 1];
-  const spikeAt = (Math.max(Math.abs(minA), Math.abs(maxA)) >= SPIKE_DEG) ? now : (last ? last.spikeAt : 0);
-  history.push({ t: now, angle, minA, maxA, spikeAt });
+  history.push({ t: now, angle, minA, maxA });
   if (history.length > 300) history.shift();
   $('angle').textContent = angle.toFixed(2);
   render();
