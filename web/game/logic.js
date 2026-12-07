@@ -4,13 +4,14 @@
 //   P: 現実の板の傾き(荷重のある側を上げる向きが正)
 //   G: ゲーム上のお盆の傾き = R - P
 
-export const X0 = 5;          // 端にある重さ1の物が作る傾き(°)
+export const X0 = 5;          // 端にある重さ1の物が作る傾き(°)。お皿1枚(重さ3)が端にあれば15°
 export const DANGER_MIN = 13; // 危険域の下限(°)
 export const DEAD = 20;       // 即ゲームオーバーの角度(°)
 export const DANGER_SEC = 2;  // 危険域に耐えられる時間(秒)
 export const WEIGHT_RAMP = 1.5; // 物が載ってから、重さが加わりきるまでの時間(秒)
 
-export const MASS = { plate: 1, cupEmpty: 0.3, cupWater: 0.7 };
+// 重さ(仮置き)。放置すると、中央値で15秒ほどでゲームオーバーになる重さにした
+export const MASS = { plate: 3, cupEmpty: 0.8, cupWater: 1.8 };
 
 export function itemMass(item) {
   if (item.kind === 'plates') return MASS.plate * item.n;

@@ -74,32 +74,34 @@ function makeMesh(item) {
   }
   return g;
 }
-const markerGeo = new THREE.CircleGeometry(0.22, 32);
+const markerGeoPlate = new THREE.CircleGeometry(0.23, 32), markerGeoCup = new THREE.CircleGeometry(0.115, 32);
+const markerR = (kind) => (kind === 'plates' ? 0.23 : 0.115);
 
 // ---------- ゲームの状態 ----------
 const state = {
   phase: 'ready', // ready, play, falling, over
   t: 0, served: 0, items: [], nextEvent: 1.5, judge: new Judge(),
-  P: { x: 0, z: 0 }, overAt: 0,
+  P: { x: 0, z: 0 }, overAt: 0, gameId: 0,
 };
 const MARKER_SEC = 1.2, FALL_SEC = 0.8, LEAVE_SEC = 1.0;
 const FALL_HEIGHT = 1.6;
 
-function randomPos() {
+function randomPos(kind) {
+  const rmax = 0.93 - markerR(kind); // お盆からはみ出さない範囲で、端まで使う
   for (let k = 0; k < 20; k++) {
-    const a = Math.random() * Math.PI * 2, r = 0.3 + Math.random() * 0.42;
+    const a = Math.random() * Math.PI * 2, r = 0.3 + Math.random() * (rmax - 0.3);
     const x = r * Math.cos(a), z = r * Math.sin(a);
     if (state.items.every((o) => Math.hypot(o.x - x, o.z - z) > 0.42)) return { x, z };
   }
   return null;
 }
 function spawn() {
-  const pos = randomPos(); if (!pos) return;
   const r = Math.random();
   const item = r < 0.5 ? { kind: 'plates', n: 1 + Math.floor(Math.random() * 3) } : r < 0.75 ? { kind: 'cupEmpty' } : { kind: 'cupWater' };
+  const pos = randomPos(item.kind); if (!pos) return;
   Object.assign(item, pos, { state: 'marker', t0: state.t, mass: itemMass(item), w: 0 });
   item.mesh = makeMesh(item); item.mesh.visible = false; tray.add(item.mesh);
-  item.mark = new THREE.Mesh(markerGeo, new THREE.MeshBasicMaterial({ color: 0xe0301e, transparent: true }));
+  item.mark = new THREE.Mesh(item.kind === 'plates' ? markerGeoPlate : markerGeoCup, new THREE.MeshBasicMaterial({ color: 0xe0301e, transparent: true }));
   item.mark.rotation.x = -Math.PI / 2; item.mark.position.set(pos.x, TRAY_TOP + 0.005, pos.z); tray.add(item.mark);
   state.items.push(item);
 }
@@ -122,14 +124,40 @@ window.addEventListener('keydown', (e) => {
   if (e.code.startsWith('Arrow')) { keys.add(e.code); e.preventDefault(); }
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
-function setP(x, z) { state.P.x = Math.max(-45, Math.min(45, x)); state.P.z = Math.max(-45, Math.min(45, z)); $('px').value = state.P.x; $('pz').value = state.P.z; }
-$('px').addEventListener('input', (e) => { state.P.x = +e.target.value; });
-$('pz').addEventListener('input', (e) => { state.P.z = +e.target.value; });
+const STICK_MAX = 45; // スティックを端まで倒したときの板の傾き(°)
+function setP(x, z) { state.P.x = Math.max(-STICK_MAX, Math.min(STICK_MAX, x)); state.P.z = Math.max(-STICK_MAX, Math.min(STICK_MAX, z)); updateKnob(); }
+const stickEl = $('stick'), knobEl = $('knob');
+let stickActive = false, stickVec = { x: 0, y: 0 };
+function updateKnob() {
+  const r = stickEl.clientWidth / 2 - 28;
+  knobEl.style.transform = `translate(${(state.P.x / STICK_MAX) * r}px, ${(state.P.z / STICK_MAX) * r}px)`;
+}
+function stickFromPointer(e) {
+  const rc = stickEl.getBoundingClientRect(), r = rc.width / 2 - 28;
+  let dx = (e.clientX - (rc.left + rc.width / 2)) / r, dy = (e.clientY - (rc.top + rc.height / 2)) / r;
+  const len = Math.hypot(dx, dy); if (len > 1) { dx /= len; dy /= len; }
+  setP(dx * STICK_MAX, dy * STICK_MAX);
+}
+stickEl.addEventListener('pointerdown', (e) => { stickActive = true; stickEl.setPointerCapture(e.pointerId); stickFromPointer(e); });
+stickEl.addEventListener('pointermove', (e) => { if (stickActive) stickFromPointer(e); });
+const stickEnd = () => { if (stickActive) { stickActive = false; setP(0, 0); } };
+stickEl.addEventListener('pointerup', stickEnd); stickEl.addEventListener('pointercancel', stickEnd);
+let padActive = false;
+function readGamepad() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const p of pads) {
+    if (!p) continue;
+    let ax = p.axes[0] || 0, ay = p.axes[1] || 0;
+    if (Math.hypot(ax, ay) < 0.1) { if (padActive) { padActive = false; setP(0, 0); } continue; }
+    const len = Math.hypot(ax, ay); if (len > 1) { ax /= len; ay /= len; }
+    padActive = true; setP(ax * STICK_MAX, ay * STICK_MAX); return;
+  }
+}
 $('showgauge').addEventListener('change', (e) => { $('gaugebox').style.display = e.target.checked ? '' : 'none'; });
 
 function reset() {
   for (const it of state.items) { it.mesh.parent && it.mesh.parent.remove(it.mesh); it.mark && it.mark.parent && it.mark.parent.remove(it.mark); }
-  state.items = []; state.t = 0; state.served = 0; state.nextEvent = 1.5; state.judge = new Judge(); state.phase = 'play';
+  state.gameId++; state.items = []; state.t = 0; state.served = 0; state.nextEvent = 1.5; state.judge = new Judge(); state.phase = 'play';
   setP(0, 0); $('center').classList.add('hidden');
 }
 $('start').addEventListener('click', () => { initAudio(); reset(); });
@@ -161,25 +189,55 @@ function updateItems(dt) {
   state.items = state.items.filter((i) => i.state !== 'gone');
 }
 
+const FLOOR_Y = -1.6;
 function startFalling(G) {
-  state.phase = 'falling'; state.overAt = state.t;
-  const len = Math.hypot(G.x, G.z) || 1, dx = G.x / len, dz = G.z / len;
-  tray.updateMatrixWorld(true);
+  state.phase = 'falling'; state.overAt = state.t; state.broke = false;
+  const gid = state.gameId;
   for (const it of state.items) {
     if (it.mark) it.mark.visible = false;
-    if (!it.mesh.visible) continue;
-    scene.attach(it.mesh);
-    it.vel = new THREE.Vector3(dx * (1.2 + Math.random() * 0.6), 0, dz * (1.2 + Math.random() * 0.6));
-    it.spin = new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5).multiplyScalar(4);
+    if (it.state === 'marker' || it.state === 'falling' || it.state === 'gone') { it.mesh.visible = false; it.slide = null; continue; }
+    // お盆の面(お盆の座標)の上を、傾きに沿って滑る。縁を越えたら、そのまま落ちる
+    it.slide = { vx: 0, vz: 0, free: false };
+    it.spin = new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5).multiplyScalar(3);
   }
-  setTimeout(playBreak, 450);
+  state.slideG = { x: G.x, z: G.z };
+  setTimeout(() => { if (gid === state.gameId && !state.broke) { state.broke = true; playBreak(); } }, 2200);
   setTimeout(() => {
+    if (gid !== state.gameId) return;
     state.phase = 'over';
     $('title').textContent = 'ゲームオーバー';
     $('msg').innerHTML = `${state.judge.over === 'instant' ? 'お盆が大きく傾いて、お皿が落ちました。' : '危険な傾きが2秒続いて、お皿が落ちました。'}<br>生き残った時間: ${state.t.toFixed(1)} 秒 / 運んだ数: ${state.served}`;
     $('start').textContent = 'もう一度';
     $('center').classList.remove('hidden');
-  }, 1800);
+  }, 2600);
+}
+
+function updateFalling(dt) {
+  const G = state.slideG;
+  const ax = 9.8 * 1.6 * Math.sin(G.x * DEG), az = 9.8 * 1.6 * Math.sin(G.z * DEG);
+  for (const it of state.items) {
+    const s = it.slide; if (!s) continue;
+    if (!s.free) {
+      s.vx += ax * dt; s.vz += az * dt;
+      it.x += s.vx * dt; it.z += s.vz * dt;
+      it.mesh.position.set(it.x, TRAY_TOP, it.z); // お盆の面に沿う(お盆の子のまま)
+      const out = Math.hypot(it.x, it.z) > 1.0 + 0.1;
+      if (out) {
+        // 縁を越えた: 世界の座標に移して、滑っていた速さのまま落ちる
+        const v = new THREE.Vector3(s.vx, 0, s.vz).applyQuaternion(tray.quaternion);
+        scene.attach(it.mesh);
+        s.free = true; s.v = v;
+      }
+    } else {
+      s.v.y -= 9.8 * 2 * dt;
+      it.mesh.position.addScaledVector(s.v, dt);
+      it.mesh.rotation.x += it.spin.x * dt; it.mesh.rotation.z += it.spin.z * dt;
+      if (it.mesh.position.y <= FLOOR_Y + 0.02) {
+        it.mesh.position.y = FLOOR_Y + 0.02; s.v.set(0, 0, 0); it.spin.set(0, 0, 0);
+        if (!state.broke) { state.broke = true; playBreak(); }
+      }
+    }
+  }
 }
 
 let last = performance.now();
@@ -189,6 +247,7 @@ function frame(now) {
   // キーボード
   const sp = 40 * dt;
   if (state.phase === 'play') {
+    readGamepad();
     if (keys.has('ArrowRight')) setP(state.P.x + sp, state.P.z);
     if (keys.has('ArrowLeft')) setP(state.P.x - sp, state.P.z);
     if (keys.has('ArrowDown')) setP(state.P.x, state.P.z + sp);
@@ -215,15 +274,7 @@ function frame(now) {
   if (state.phase !== 'falling' && state.phase !== 'over') tray.rotation.set(vz * DEG, 0, -vx * DEG);
 
   // 落下中の物
-  if (state.phase === 'falling' || state.phase === 'over') {
-    for (const it of state.items) {
-      if (!it.vel) continue;
-      it.vel.y -= 9.8 * dt;
-      it.mesh.position.addScaledVector(it.vel, dt);
-      it.mesh.rotation.x += it.spin.x * dt; it.mesh.rotation.z += it.spin.z * dt;
-      if (it.mesh.position.y < -6) it.mesh.visible = false;
-    }
-  }
+  if (state.phase === 'falling' || state.phase === 'over') updateFalling(dt);
 
   renderer.render(scene, camera);
   drawHud(R, G);
@@ -267,7 +318,7 @@ function drawHud(R, G) {
     const x = c + it.x * k, y = c + it.z * k;
     if (it.state === 'marker') {
       mp.fillStyle = `rgba(224,48,30,${0.3 + 0.7 * Math.abs(Math.sin((state.t - it.t0) * Math.PI * 3))})`;
-      mp.beginPath(); mp.arc(x, y, 30, 0, Math.PI * 2); mp.fill(); continue;
+      mp.beginPath(); mp.arc(x, y, it.kind === 'plates' ? 34 : 18, 0, Math.PI * 2); mp.fill(); continue;
     }
     if (it.kind === 'plates') {
       mp.fillStyle = '#fff'; mp.strokeStyle = '#555'; mp.lineWidth = 3; mp.beginPath(); mp.arc(x, y, 34, 0, Math.PI * 2); mp.fill(); mp.stroke();

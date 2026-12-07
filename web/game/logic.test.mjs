@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
-import { loadAngle, tilt, mag, Judge, itemMass, ease } from './logic.js';
+import { loadAngle, tilt, mag, Judge, itemMass, ease, MASS, X0 } from './logic.js';
 
-// 右端にお皿5枚: R.x = 25°。右を25°上げる(P.x = 25)と G = 0
+// 右端にお皿2枚: R.x = 2 × 重さ × X0。その分だけ右を上げると G = 0
 {
-  const R = loadAngle([{ w: itemMass({ kind: 'plates', n: 5 }), x: 1, z: 0 }]);
-  assert.equal(R.x, 25); assert.equal(R.z, 0);
-  const G = tilt(R, { x: 25, z: 0 });
+  const R = loadAngle([{ w: itemMass({ kind: 'plates', n: 2 }), x: 1, z: 0 }]);
+  assert.equal(R.x, 2 * MASS.plate * X0); assert.equal(R.z, 0);
+  const G = tilt(R, { x: R.x, z: 0 });
   assert.equal(mag(G), 0);
-  // 何もしないと、右が25°下がる(即ゲームオーバー)
-  assert.equal(tilt(R, { x: 0, z: 0 }).x, 25);
+  // 何もしないと、右が R.x だけ下がる(20°を超えれば即ゲームオーバー)
+  assert.equal(tilt(R, { x: 0, z: 0 }).x, R.x);
 }
 // 端ほど重い: 中心の半分の位置なら、半分の傾き
 {
