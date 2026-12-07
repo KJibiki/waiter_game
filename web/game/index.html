@@ -12,16 +12,22 @@
   #app { display:grid; grid-template-columns: 1fr 300px; height:100vh; }
   #stage { position:relative; min-width:0; }
   #scene { width:100%; height:100%; display:block; }
-  #side { padding:12px; overflow:auto; background:#fffaf0; border-left:1px solid #d9cfb8; display:flex; flex-direction:column; gap:10px; }
+  #side { padding:10px; overflow:auto; background:#fffaf0; border-left:1px solid #d9cfb8; display:flex; flex-direction:column; gap:6px; }
   h1 { font-size:16px; margin:0; }
   h2 { font-size:13px; margin:0 0 4px; color:#6a5a45; }
-  canvas.hud { width:176px; height:176px; background:#fff; border:1px solid #d9cfb8; border-radius:8px; align-self:center; }
+  canvas.hud { width:150px; height:150px; background:#fff; border:1px solid #d9cfb8; border-radius:8px; align-self:center; }
   .row { display:flex; align-items:center; gap:8px; font-size:13px; }
   .row input[type=range] { flex:1; }
   .num { font-variant-numeric:tabular-nums; min-width:56px; text-align:right; }
-  #status { font-size:13px; line-height:1.6; font-variant-numeric:tabular-nums; }
+  #status { font-size:12px; line-height:1.6; font-variant-numeric:tabular-nums; }
   #bar { height:14px; border-radius:7px; background:#e8dfca; overflow:hidden; }
   #barfill { height:100%; width:0; background:var(--ok); transition:background .1s; }
+  #hudbar { width:46%; max-width:520px; text-shadow:none; }
+  #bar2 { position:relative; height:18px; border-radius:9px; background:#e8dfcaee; overflow:hidden; border:1px solid #b9a982; }
+  #barfill2 { height:100%; width:0; background:var(--ok); }
+  #bar2 i.m13 { position:absolute; left:65%; top:0; bottom:0; width:2px; background:#8a6a2a; }
+  #hudtext { display:flex; justify-content:space-between; font-size:13px; margin-top:2px; text-shadow:0 1px 0 #fff8; }
+  #hudbar.danger #dtext { color:var(--ng); }
   #topinfo { position:absolute; left:12px; top:10px; right:12px; display:flex; justify-content:space-between; pointer-events:none; font-weight:700; text-shadow:0 1px 0 #fff8; }
   #center { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:#f6f0e2cc; }
   #center.hidden { display:none; }
@@ -29,7 +35,7 @@
   #card p { margin:8px 0; font-size:14px; line-height:1.7; text-align:left; }
   button { font-size:16px; padding:8px 24px; border:0; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; }
   label.chk { font-size:13px; display:flex; gap:6px; align-items:center; }
-  #stick { width:150px; height:150px; border-radius:50%; background:radial-gradient(circle,#fff 0,#f1e7cf 100%); border:2px solid #b9a982; position:relative; align-self:center; touch-action:none; margin:6px auto; cursor:grab; }
+  #stick { width:130px; height:130px; border-radius:50%; background:radial-gradient(circle,#fff 0,#f1e7cf 100%); border:2px solid #b9a982; position:relative; align-self:center; touch-action:none; margin:6px auto; cursor:grab; }
   #knob { position:absolute; left:50%; top:50%; width:56px; height:56px; margin:-28px 0 0 -28px; border-radius:50%; background:#c8501e; box-shadow:0 3px 8px #0004; pointer-events:none; }
   .hint { font-size:12px; color:#6a5a45; line-height:1.6; }
 </style>
@@ -38,7 +44,7 @@
 <div id="app">
   <div id="stage">
     <canvas id="scene"></canvas>
-    <div id="topinfo"><span id="time">0.0 秒</span><span id="served">運んだ数 0</span></div>
+    <div id="topinfo"><span id="time">0.0 秒</span><div id="hudbar"><div id="bar2"><div id="barfill2"></div><i class="m13"></i></div><div id="hudtext"><span id="gtext">傾き 0.0°</span><span id="dtext"></span></div></div><span id="served">運んだ数 0</span></div>
     <div id="center">
       <div id="card">
         <h1 id="title">ウェイター・バランスゲーム(試作)</h1>
@@ -53,23 +59,22 @@
       <h2>板の傾き P(上げる向きが正)</h2>
       <div id="stick"><div id="knob"></div></div>
       <div class="row"><span>左右</span><span class="num" id="pxv">0.0°</span><span>前後</span><span class="num" id="pzv">0.0°</span></div>
-      <p class="hint">スティックを倒した側が上がる(右 = 右を上げる、下 = 手前を上げる)。離すと水平に戻る。ゲームパッドの左スティックも使える。矢印キー: 傾けたい側を上げる。スペース: 傾きを 0 に戻す。</p>
+      <details><summary class="hint">操作のしかた</summary><p class="hint">スティックを倒した側が上がる(右 = 右を上げる、下 = 手前を上げる)。離すと水平に戻る。ゲームパッドの左スティックも使える。矢印キー: 傾けたい側を上げる。スペース: 傾きを 0 に戻す。</p></details>
     </div>
     <label class="chk"><input id="showgauge" type="checkbox" checked>目標ゲージを表示する</label>
     <div id="gaugebox">
-      <h2>目標ゲージ(赤 = 合わせる位置、青 = いまの板)</h2>
+      <h2>目標ゲージ(赤 = 合わせる、青 = いまの板)</h2>
       <canvas id="level" class="hud" width="480" height="480"></canvas>
-      <p class="hint">青い点を、赤い点に重ねる。赤い点のまわりの輪が、13°(危険域)と 20°(即ゲームオーバー)。</p>
+      <details><summary class="hint">見方</summary><p class="hint">青い点を、赤い点に重ねる。赤い点のまわりの輪が、13°(危険域)と 20°(即ゲームオーバー)。</p></details>
     </div>
     <div>
-      <h2>お盆の上(上から見た図。上が奥)</h2>
+      <h2>お盆の上(上から見た図)</h2>
       <canvas id="map" class="hud" width="480" height="480"></canvas>
     </div>
-    <div>
-      <h2>ゲーム上のお盆の傾き G</h2>
+    <details><summary class="hint">数値の詳細</summary>
       <div id="bar"><div id="barfill"></div></div>
       <div id="status"></div>
-    </div>
+    </details>
   </div>
 </div>
 <script type="module" src="./main.js"></script>

@@ -259,8 +259,6 @@ function frame(now) {
     state.t += dt;
     if (state.t >= state.nextEvent) scheduleEvent();
     updateItems(dt);
-  } else if (state.phase === 'falling' || state.phase === 'over') {
-    updateItems(0);
   }
   R = loadAngle(state.items.filter((i) => i.state === 'landed' || i.state === 'leaving'));
   G = tilt(R, state.P);
@@ -288,7 +286,12 @@ function drawHud(R, G) {
   $('time').textContent = `${state.t.toFixed(1)} 秒`;
   $('served').textContent = `運んだ数 ${state.served}`;
   $('pxv').textContent = `${state.P.x.toFixed(1)}°`; $('pzv').textContent = `${state.P.z.toFixed(1)}°`;
-  const fill = $('barfill');
+  const fill = $('barfill'), fill2 = $('barfill2');
+  fill2.style.width = `${Math.min(100, (m / DEAD) * 100)}%`;
+  fill2.style.background = m >= DEAD ? 'var(--ng)' : m >= DANGER_MIN ? 'var(--warn)' : 'var(--ok)';
+  $('gtext').textContent = `傾き ${m.toFixed(1)}°`;
+  $('dtext').textContent = state.judge.dangerT > 0 ? `危険! ${(DANGER_SEC - state.judge.dangerT).toFixed(1)} 秒` : '';
+  $('hudbar').classList.toggle('danger', state.judge.dangerT > 0);
   fill.style.width = `${Math.min(100, (m / DEAD) * 100)}%`;
   fill.style.background = m >= DEAD ? 'var(--ng)' : m >= DANGER_MIN ? 'var(--warn)' : 'var(--ok)';
   $('status').innerHTML =
