@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ウェイター・バランスゲーム(試作)</title>
+<style>
+  :root { --ink:#2b2118; --paper:#f6f0e2; --accent:#c8501e; --ok:#3a8d4b; --warn:#e29a1b; --ng:#c2352b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:"Noto Sans JP",system-ui,sans-serif; color:var(--ink); background:var(--paper); }
+  #app { display:grid; grid-template-columns: 1fr 300px; height:100vh; }
+  #stage { position:relative; min-width:0; }
+  #scene { width:100%; height:100%; display:block; }
+  #side { padding:12px; overflow:auto; background:#fffaf0; border-left:1px solid #d9cfb8; display:flex; flex-direction:column; gap:10px; }
+  h1 { font-size:16px; margin:0; }
+  h2 { font-size:13px; margin:0 0 4px; color:#6a5a45; }
+  canvas.hud { width:176px; height:176px; background:#fff; border:1px solid #d9cfb8; border-radius:8px; align-self:center; }
+  .row { display:flex; align-items:center; gap:8px; font-size:13px; }
+  .row input[type=range] { flex:1; }
+  .num { font-variant-numeric:tabular-nums; min-width:56px; text-align:right; }
+  #status { font-size:13px; line-height:1.6; font-variant-numeric:tabular-nums; }
+  #bar { height:14px; border-radius:7px; background:#e8dfca; overflow:hidden; }
+  #barfill { height:100%; width:0; background:var(--ok); transition:background .1s; }
+  #topinfo { position:absolute; left:12px; top:10px; right:12px; display:flex; justify-content:space-between; pointer-events:none; font-weight:700; text-shadow:0 1px 0 #fff8; }
+  #center { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:#f6f0e2cc; }
+  #center.hidden { display:none; }
+  #card { background:#fff; border-radius:12px; padding:20px 28px; max-width:460px; box-shadow:0 8px 30px #0003; text-align:center; }
+  #card p { margin:8px 0; font-size:14px; line-height:1.7; text-align:left; }
+  button { font-size:16px; padding:8px 24px; border:0; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; }
+  label.chk { font-size:13px; display:flex; gap:6px; align-items:center; }
+  .hint { font-size:12px; color:#6a5a45; line-height:1.6; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="scene"></canvas>
+    <div id="topinfo"><span id="time">0.0 秒</span><span id="served">運んだ数 0</span></div>
+    <div id="center">
+      <div id="card">
+        <h1 id="title">ウェイター・バランスゲーム(試作)</h1>
+        <p id="msg">画面のお盆の上に、お皿やコップが置かれていきます。右側のスライダー(またはキーボードの矢印)で「板の傾き」を操作して、お盆を水平に保ってください。<br>お盆の傾きが13°を超えた状態が2秒続くか、一瞬でも20°に達するとゲームオーバーです。</p>
+        <button id="start">スタート</button>
+      </div>
+    </div>
+  </div>
+  <div id="side">
+    <h1>操作と状態</h1>
+    <div>
+      <h2>板の傾き P(上げる向きが正)</h2>
+      <div class="row"><span>左右</span><input id="px" type="range" min="-45" max="45" step="0.1" value="0"><span class="num" id="pxv">0.0°</span></div>
+      <div class="row"><span>前後</span><input id="pz" type="range" min="-45" max="45" step="0.1" value="0"><span class="num" id="pzv">0.0°</span></div>
+      <p class="hint">矢印キー: 傾けたい側を上げる(右キー = 右を上げる、下キー = 手前を上げる)。スペース: 傾きを 0 に戻す。</p>
+    </div>
+    <label class="chk"><input id="showgauge" type="checkbox" checked>目標ゲージを表示する</label>
+    <div id="gaugebox">
+      <h2>目標ゲージ(赤 = 合わせる位置、青 = いまの板)</h2>
+      <canvas id="level" class="hud" width="480" height="480"></canvas>
+      <p class="hint">青い点を、赤い点に重ねる。赤い点のまわりの輪が、13°(危険域)と 20°(即ゲームオーバー)。</p>
+    </div>
+    <div>
+      <h2>お盆の上(上から見た図。上が奥)</h2>
+      <canvas id="map" class="hud" width="480" height="480"></canvas>
+    </div>
+    <div>
+      <h2>ゲーム上のお盆の傾き G</h2>
+      <div id="bar"><div id="barfill"></div></div>
+      <div id="status"></div>
+    </div>
+  </div>
+</div>
+<script type="module" src="./main.js"></script>
+</body>
+</html>

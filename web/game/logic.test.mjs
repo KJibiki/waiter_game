@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import { loadAngle, tilt, mag, Judge, itemMass, ease } from './logic.js';
+
+// 右端にお皿5枚: R.x = 25°。右を25°上げる(P.x = 25)と G = 0
+{
+  const R = loadAngle([{ w: itemMass({ kind: 'plates', n: 5 }), x: 1, z: 0 }]);
+  assert.equal(R.x, 25); assert.equal(R.z, 0);
+  const G = tilt(R, { x: 25, z: 0 });
+  assert.equal(mag(G), 0);
+  // 何もしないと、右が25°下がる(即ゲームオーバー)
+  assert.equal(tilt(R, { x: 0, z: 0 }).x, 25);
+}
+// 端ほど重い: 中心の半分の位置なら、半分の傾き
+{
+  const a = loadAngle([{ w: 2, x: 1, z: 0 }]);
+  const b = loadAngle([{ w: 2, x: 0.5, z: 0 }]);
+  assert.equal(a.x, 2 * b.x);
+}
+// 前後: 手前(z > 0)の荷重は R.z が正
+{
+  const R = loadAngle([{ w: 1, x: 0, z: 1 }]);
+  assert.equal(R.z, 5);
+}
+// 即ゲームオーバー: 20° 以上
+{
+  const j = new Judge();
+  assert.equal(j.step({ x: 19.9, z: 0 }, 0.1), null);
+  assert.equal(j.step({ x: 20, z: 0 }, 0.1), 'instant');
+}
+// 瞬間的な最大値でも、即ゲームオーバー
+{
+  const j = new Judge();
+  assert.equal(j.step({ x: 5, z: 0 }, 0.03, 25), 'instant');
+}
+// 前後左右を合わせた大きさで判定する(14° と 14° → 約19.8°: 危険域、20°未満)
+{
+  const j = new Judge();
+  const G = { x: 14, z: 14 };
+  assert.ok(mag(G) > 13 && mag(G) < 20);
+  assert.equal(j.step(G, 1.0), null);
+  assert.equal(j.step(G, 1.0), 'danger'); // 合計2秒
+}
+// 危険域は、13° を下回るとリセットされる
+{
+  const j = new Judge();
+  j.step({ x: 15, z: 0 }, 1.5);
+  j.step({ x: 12.9, z: 0 }, 0.1);
+  assert.equal(j.dangerT, 0);
+  assert.equal(j.step({ x: 15, z: 0 }, 1.5), null);
+  assert.equal(j.step({ x: 15, z: 0 }, 0.6), 'danger');
+}
+// ease は 0〜1 に収まる
+assert.equal(ease(-1), 0); assert.equal(ease(2), 1); assert.equal(ease(0.5), 0.5);
+console.log('logic tests passed');

@@ -61,6 +61,21 @@
 - Web Bluetooth は Chrome だけで動く。接続のたびに、ボタンを押してデバイスを選ぶ
 - センサーが届く前は、スライダーなどの模擬の角度で、ゲームの部分を先に作る
 
+## 試作(センサーなしで遊べるゲーム)
+
+板の傾きを、スライダーとキーボードで代わりに操作する。3Dの表示は Three.js(`web/game/lib/` に同梱。ネットにつながなくても動く)。
+
+```
+cd web/game
+python3 -m http.server 8000
+```
+
+Chrome で `http://localhost:8000/` を開き、「スタート」を押す。
+
+- 操作: 右のスライダー、または矢印キー(傾けたい側を上げる)。スペースで傾きを 0 に戻す
+- 計算とルール: [docs/game-design.md](docs/game-design.md)。計算の部分は `web/game/logic.js`、確認は `node web/game/logic.test.mjs`
+- 仮置きの数値(`logic.js` の先頭): 1枚あたり5°、危険域13°、即ゲームオーバー20°、2秒
+
 ## ディレクトリ(予定)
 
 ```
