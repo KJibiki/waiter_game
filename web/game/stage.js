@@ -13,7 +13,7 @@ const EDGES = [['K', 'KA'], ['KA', 'CL'], ['CL', 'CR'], ['CR', 'WA'], ['WA', 'W'
   ['a1', 'a2'], ['a2', 'a3'], ['a3', 'a4'], ['a4', 'a5']];
 
 // キッチン(左)と洗い場(右)。カウンターの向こう側に、シェフと洗い場の人が立つ
-export const KITCHEN = { counterX: -17.6, slotsZ: [-9, -7.8, -6.6, -5.4], chefs: [{ x: -18.7, z: -9.6 }, { x: -18.7, z: -6.2 }] };
+export const KITCHEN = { counterX: -17.6, slotsZ: [-11.4, -10.2, -9, -7.8, -6.6, -5.4], chefs: [{ x: -18.7, z: -9.6 }, { x: -18.7, z: -6.2 }] };
 export const WASH = { counterX: 17.6, lady: { x: 18.7, z: -9.0 }, sinkZ: -10.2, cleanZ: [-7.2, -6.2, -5.2, -4.2] };
 export const COUNTER_TOP = FLOOR_Y + 1.3; // カウンターの天板の高さ
 // ボックス席: テーブルを2つの長椅子ではさむ。通路側(手前/奥)が開いている
@@ -74,8 +74,8 @@ export function orderStops(tableIds, from = 'K') {
 }
 
 // ---- 歩く ----
-export const WALK_SPEED = 4.5; // 1 秒に進む長さ
-export const WALK_ACC = 7;
+export const WALK_SPEED = 9; // 1 秒に進む長さ
+export const WALK_ACC = 16;
 const TAU = Math.PI * 2;
 export const yawOf = (dx, dz) => Math.atan2(-dx, -dz); // 世界で (dx,dz) の向きを向く、y 軸まわりの回転
 export const angDiff = (a, b) => { let d = (b - a) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; };

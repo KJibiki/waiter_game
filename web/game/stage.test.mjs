@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { findPath, pathLength, orderStops, Walker, STOPS, routeBetween, yawOf, angDiff, TABLES, NODES } from './stage.js';
+import { findPath, pathLength, orderStops, Walker, STOPS, routeBetween, yawOf, angDiff, TABLES, NODES, WALK_SPEED } from './stage.js';
 
 // 道
 assert.deepEqual(findPath('K', 'W'), ['K', 'KA', 'CL', 'CR', 'WA', 'W']);
@@ -31,7 +31,7 @@ for (const a of names) for (const b of names) {
   }
   const end = NODES[STOPS[b].node];
   assert.ok(Math.hypot(w.x - end[0], w.z - end[1]) < 1e-9);
-  assert.ok(maxStep <= 4.6 / 60 + 1e-9, '速すぎる');
+  assert.ok(maxStep <= (WALK_SPEED + 0.1) / 60 + 1e-9, '速すぎる');
   maxT = Math.max(maxT, t);
 }
 console.log('最も長い移動の時間(秒):', maxT.toFixed(1));

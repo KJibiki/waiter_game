@@ -78,7 +78,7 @@ const FALL_HEIGHT = 1.6;
 
 function randomPos(kind) {
   const rmax = 0.93 - markerR(kind); // お盆からはみ出さない範囲で、端まで使う
-  for (let k = 0; k < 60; k++) {
+  for (let k = 0; k < 200; k++) {
     const a = Math.random() * Math.PI * 2, r = 0.25 + Math.random() * (rmax - 0.25);
     const x = r * Math.cos(a), z = r * Math.sin(a);
     if (state.items.every((o) => Math.hypot(o.x - x, o.z - z) > markerR(o.kind) + markerR(kind) + 0.06)) return { x, z };
@@ -102,10 +102,10 @@ function spawnItem(spec) {
 //   キッチン: 洗った皿を置き、出来上がった料理を載せる
 //   テーブル: 料理を渡し、空き皿・コップを載せる(バッシング)
 //   洗い場  : 空き皿を下ろし、洗い終わった皿を載せる
-const LOAD_MAX = 3;      // 1回に載せる料理の数
-const MAX_ITEMS = 6;     // お盆に載せる物の上限
-const CLEAN_TAKE = 4;    // 洗い場から持っていく皿の枚数の上限
-const ITEM_GAP = 0.9;    // 物が1つずつ載る間隔(秒)
+const LOAD_MAX = 10;     // 1回に載せる料理の数
+const MAX_ITEMS = 10;    // お盆に載せる物の上限
+const CLEAN_TAKE = 6;    // 洗い場から持っていく皿の枚数の上限
+const ITEM_GAP = 0.6;    // 物が1つずつ載る間隔(秒)
 const START = STOPS.K;
 const walker = new Walker(NODES.K, yawOf(...START.face));
 const rest = new Restaurant(TABLES.map((t) => t.id));
@@ -157,7 +157,7 @@ function beginWork(name) {
 function tryLoad(dt) {
   const ready = rest.readyCount(), other = rest.dirtyTables().length > 0 || rest.wash.clean > 0;
   if (!ready && !other) return;                         // 運ぶ物がなにもない: 料理ができるまで待つ
-  if (ready > 0 && ready < LOAD_MAX && rest.cookingCount() > 0 && run.loadWait < 2.0) { run.loadWait += dt; return; } // もう少しでできる料理を、少し待つ
+  if (ready > 0 && ready < LOAD_MAX && rest.cookingCount() > 0 && run.loadWait < 1.0) { run.loadWait += dt; return; } // もう少しでできる料理を、少し待つ
   run.loading = false;
   const list = rest.takeReady(Math.min(LOAD_MAX, MAX_ITEMS - trayCount()));
   list.forEach((o, i) => run.tasks.push({ at: run.workT + 0.1 + i * ITEM_GAP, fn: () => { if (!spawnItem({ kind: o.kind, table: o.table })) rest.putBack(o); } }));
@@ -179,7 +179,7 @@ function updateRun(dt) {
 function depart() {
   if (run.at === 'K') { // 次に回るテーブル: 料理を渡すテーブルと、空き皿のあるテーブル
     const carried = [...new Set(landed().filter((i) => i.table).map((i) => i.table))];
-    const extra = rest.dirtyTables().filter((id) => !carried.includes(id)).slice(0, Math.max(0, 4 - carried.length));
+    const extra = rest.dirtyTables().filter((id) => !carried.includes(id)).slice(0, Math.max(0, 6 - carried.length));
     run.next = [...orderStops([...carried, ...extra]), 'W', 'K'];
   }
   const to = run.next.shift();
