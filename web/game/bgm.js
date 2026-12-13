@@ -58,6 +58,11 @@ export class Bgm {
     this.mix = ctx.createGain(); this.mix.connect(comp);
     this.duck = ctx.createGain(); this.duck.connect(this.mix);
     this.drum = ctx.createGain(); this.drum.connect(this.mix);
+    this.bass = ctx.createGain(); this.bass.gain.value = 1;
+    const sh = ctx.createWaveShaper(), cv = new Float32Array(1024);
+    for (let i = 0; i < 1024; i++) { const x = i / 512 - 1; cv[i] = Math.tanh(x * 3.2); }
+    sh.curve = cv; sh.oversample = '2x';
+    this.bass.connect(sh); sh.connect(this.duck);
     const len = Math.floor(ctx.sampleRate * 0.6); this.nbuf = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = this.nbuf.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
   }
@@ -99,8 +104,10 @@ export class Bgm {
     // 低音: ノコギリ波(1オクターブ上。小さなスピーカーでも聞こえる)と、低いサイン波
     const iv = (B ? BASS_B : BASS_A)[s];
     if (iv !== null) {
-      this.voice('sawtooth', [mtof(root + 12 + iv)], t, STEP * 0.9, 0.16, 800 + (s % 4 === 2 ? 1200 : 0), 0.004, 0);
-      this.voice('sine', [mtof(root + (iv >= 12 ? 0 : iv))], t, STEP * 1.6, 0.17, 400, 0.004, 0);
+      const bn = root + 12 + (iv >= 12 ? iv - 12 : iv);   // 130Hz前後(ノートPCのスピーカーでも出る高さ)
+      this.voice('sawtooth', [mtof(bn), mtof(bn) * 1.005], t, STEP * 1.05, 0.34, 900 + (s % 4 === 2 ? 1400 : 0), 0.003, this.bass);
+      this.voice('square', [mtof(bn - 12)], t, STEP * 1.2, 0.22, 500, 0.003, this.bass);
+      this.voice('sine', [mtof(bn - 12)], t, STEP * 1.6, 0.3, 300, 0.003, 0);
     }
     // パッド(のばす和音)
     if (s === 0) for (const m of chord) this.voice('sawtooth', [mtof(m - 12), mtof(m - 12) * 1.004], t, STEP * 15, 0.03, 1800, 0.25, 0);
@@ -109,9 +116,9 @@ export class Bgm {
     // 主旋律(2本を少しずらして厚くする)、ハモり、1オクターブ下
     for (const [p, m, l] of MELODY[bar]) if (p === s) {
       const d = STEP * l * 0.92;
-      this.voice('sawtooth', [mtof(m), mtof(m) * 1.007], t, d, 0.11, 4500, 0.008, 0);
-      this.voice('square', [mtof(harmony(m, chord))], t, d, 0.075, 3000, 0.01, 0);
-      this.voice('square', [mtof(m - 12)], t, d, 0.04, 2000, 0.01, 0);
+      this.voice('sawtooth', [mtof(m), mtof(m) * 1.007], t, d, 0.08, 4200, 0.008, 0);
+      this.voice('square', [mtof(harmony(m, chord))], t, d, 0.05, 2800, 0.01, 0);
+      this.voice('square', [mtof(m - 12)], t, d, 0.03, 1800, 0.01, 0);
     }
     // ドラム
     if (s % 4 === 0 || (s === 10 && bar % 2 === 1) || (B && s === 14)) this.kick(t);
@@ -125,21 +132,22 @@ export class Bgm {
   }
 
   // 音を1つ出す。freqs: 同時に鳴らす周波数(2つなら、少しずれて厚くなる)
-  voice(type, freqs, t, dur, vol, lp, atk, _unused) {
+  voice(type, freqs, t, dur, vol, lp, atk, dest) {
     const c = this.ctx, g = c.createGain(), fl = c.createBiquadFilter();
     fl.type = 'lowpass'; fl.frequency.value = lp; fl.Q.value = 0.7;
     g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + Math.max(0.002, atk));
     g.gain.setValueAtTime(vol, t + Math.max(0.003, dur * 0.7)); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
     for (const f of freqs) { const o = c.createOscillator(); o.type = type; o.frequency.value = f; o.connect(fl); o.start(t); o.stop(t + dur + 0.03); }
-    fl.connect(g).connect(this.duck); this.notes++;
+    fl.connect(g).connect(dest || this.duck); this.notes++;
   }
   kick(t) {
     const c = this.ctx, o = c.createOscillator(), g = c.createGain();
-    o.frequency.setValueAtTime(160, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.13);
-    g.gain.setValueAtTime(0.5, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+    o.frequency.setValueAtTime(200, t); o.frequency.exponentialRampToValueAtTime(52, t + 0.1);
+    g.gain.setValueAtTime(1.0, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+    this.noiseHit(t, 0.012, 2500, 0.2);
     o.connect(g).connect(this.drum); o.start(t); o.stop(t + 0.25);
     // ポンプ効果: 旋律・低音の音量を、いったん下げて、すぐに戻す
-    const dg = this.duck.gain; dg.cancelScheduledValues(t); dg.setValueAtTime(0.5, t); dg.linearRampToValueAtTime(1, t + 0.16);
+    const dg = this.duck.gain; dg.cancelScheduledValues(t); dg.setValueAtTime(0.35, t); dg.linearRampToValueAtTime(1, t + 0.18);
   }
   snare(t, vol) {
     this.noiseHit(t, 0.16, 1400, vol);
