@@ -1,5 +1,7 @@
 import * as THREE from './lib/three.module.js';
 import { X0, DANGER_MIN, DEAD, DANGER_SEC, WEIGHT_RAMP, itemMass, ease, loadAngle, tilt, mag, Judge } from './logic.js';
+import { ROOM, NODES, TABLES, STOPS, FLOOR_Y, routeBetween, orderStops, Walker, yawOf } from './stage.js';
+import { buildRestaurant } from './stage3d.js';
 
 const $ = (id) => document.getElementById(id);
 const DEG = Math.PI / 180;
@@ -35,14 +37,14 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xf2ead8);
-const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 60);
-camera.position.set(0, 3.6, 3.9); camera.lookAt(0, 0, 0);
+const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 80);
+const rig = new THREE.Group(); scene.add(rig);        // ウェイター(お盆とカメラ)。店内を歩く
+camera.position.set(0, 3.6, 3.9); camera.lookAt(0, 0, -0.8); rig.add(camera);
 scene.add(new THREE.AmbientLight(0xffffff, 1.0));
 const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(2.5, 5, 3); scene.add(sun);
-const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.MeshStandardMaterial({ color: 0xcdb48c, roughness: 1 }));
-floor.rotation.x = -Math.PI / 2; floor.position.y = -1.6; scene.add(floor);
+buildRestaurant(scene);
 
-const tray = new THREE.Group(); scene.add(tray);
+const tray = new THREE.Group(); rig.add(tray);
 const TRAY_TOP = 0.03;
 tray.add(new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.06, 64), new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.7 })));
 const rim = new THREE.Mesh(new THREE.TorusGeometry(1, 0.03, 12, 64), new THREE.MeshStandardMaterial({ color: 0x6f4520 }));
@@ -60,10 +62,16 @@ window.addEventListener('resize', resize); resize();
 // ---------- 物の見た目 ----------
 const matPlate = new THREE.MeshStandardMaterial({ color: 0xfafafa, roughness: 0.3 });
 const matCup = new THREE.MeshStandardMaterial({ color: 0xbfd9e8, roughness: 0.2, transparent: true, opacity: 0.75 });
+const matSteak = new THREE.MeshStandardMaterial({ color: 0x6b3a22, roughness: 0.8 });
+const matVeg = new THREE.MeshStandardMaterial({ color: 0x4f9a3c, roughness: 0.8 });
 const matWater = new THREE.MeshStandardMaterial({ color: 0x3b8fd6, roughness: 0.1 });
 function makeMesh(item) {
   const g = new THREE.Group();
-  if (item.kind === 'plates') {
+  if (item.kind === 'meal') {
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.17, 0.035, 32), matPlate); p.position.y = 0.0175; g.add(p);
+    const s = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.05, 20), matSteak); s.position.set(-0.03, 0.06, 0); g.add(s);
+    const v = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.03, 12), matVeg); v.position.set(0.1, 0.05, 0.05); g.add(v);
+  } else if (item.kind === 'plates') {
     for (let i = 0; i < item.n; i++) {
       const p = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.17, 0.035, 32), matPlate);
       p.position.y = 0.0175 + i * 0.04; g.add(p);
@@ -75,12 +83,13 @@ function makeMesh(item) {
   return g;
 }
 const markerGeoPlate = new THREE.CircleGeometry(0.23, 32), markerGeoCup = new THREE.CircleGeometry(0.115, 32);
-const markerR = (kind) => (kind === 'plates' ? 0.23 : 0.115);
+const isPlate = (kind) => kind === 'plates' || kind === 'meal';
+const markerR = (kind) => (isPlate(kind) ? 0.23 : 0.115);
 
 // ---------- ゲームの状態 ----------
 const state = {
   phase: 'ready', // ready, play, falling, over
-  t: 0, served: 0, items: [], nextEvent: 1.5, judge: new Judge(),
+  t: 0, served: 0, bussed: 0, items: [], judge: new Judge(),
   P: { x: 0, z: 0 }, overAt: 0, gameId: 0,
 };
 const MARKER_SEC = 1.2, FALL_SEC = 0.8, LEAVE_SEC = 1.0;
@@ -88,33 +97,73 @@ const FALL_HEIGHT = 1.6;
 
 function randomPos(kind) {
   const rmax = 0.93 - markerR(kind); // お盆からはみ出さない範囲で、端まで使う
-  for (let k = 0; k < 20; k++) {
-    const a = Math.random() * Math.PI * 2, r = 0.3 + Math.random() * (rmax - 0.3);
+  for (let k = 0; k < 60; k++) {
+    const a = Math.random() * Math.PI * 2, r = 0.25 + Math.random() * (rmax - 0.25);
     const x = r * Math.cos(a), z = r * Math.sin(a);
-    if (state.items.every((o) => Math.hypot(o.x - x, o.z - z) > 0.42)) return { x, z };
+    if (state.items.every((o) => Math.hypot(o.x - x, o.z - z) > markerR(o.kind) + markerR(kind) + 0.06)) return { x, z };
   }
   return null;
 }
-function spawn() {
-  const r = Math.random();
-  const item = r < 0.5 ? { kind: 'plates', n: 1 + Math.floor(Math.random() * 3) } : r < 0.75 ? { kind: 'cupEmpty' } : { kind: 'cupWater' };
-  const pos = randomPos(item.kind); if (!pos) return;
+function spawnItem(spec) {
+  const item = { ...spec };
+  const pos = randomPos(item.kind); if (!pos) return false;
   Object.assign(item, pos, { state: 'marker', t0: state.t, mass: itemMass(item), w: 0 });
   item.mesh = makeMesh(item); item.mesh.visible = false; tray.add(item.mesh);
-  item.mark = new THREE.Mesh(item.kind === 'plates' ? markerGeoPlate : markerGeoCup, new THREE.MeshBasicMaterial({ color: 0xe0301e, transparent: true }));
+  item.mark = new THREE.Mesh(isPlate(item.kind) ? markerGeoPlate : markerGeoCup, new THREE.MeshBasicMaterial({ color: 0xe0301e, transparent: true }));
   item.mark.rotation.x = -Math.PI / 2; item.mark.position.set(pos.x, TRAY_TOP + 0.005, pos.z); tray.add(item.mark);
   state.items.push(item);
+  return true;
 }
-function serveOne() {
-  const landed = state.items.filter((i) => i.state === 'landed' && state.t - i.landT > WEIGHT_RAMP);
-  if (!landed.length) return;
-  const it = landed[0]; it.state = 'leaving'; it.leaveT = state.t; playServe();
+
+// ---------- ステージの進行(キッチン → テーブル → 洗い場 → キッチン…) ----------
+// キッチンで注文の品が載り、テーブルで品を渡して空き皿を載せ(バッシング)、洗い場で空き皿を降ろす。
+const ORDERS_MIN = 2, ORDERS_MAX = 3;  // 1回に運ぶ注文の数
+const ITEM_GAP = 0.9;                  // 物が1つずつ載る間隔(秒)
+const START = STOPS.K;
+const walker = new Walker(NODES.K, yawOf(...START.face));
+const run = { mode: 'turn', at: 'K', next: [], tasks: [], workT: 0, settleT: 0, trips: 0, orders: [] };
+const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+function runReset() {
+  Object.assign(walker, { x: NODES.K[0], z: NODES.K[1], ry: yawOf(...START.face), v: 0, pts: [] });
+  Object.assign(run, { mode: 'turn', at: 'K', next: [], tasks: [], workT: 0, settleT: 0, trips: 0, orders: [] });
 }
-function scheduleEvent() {
-  const active = state.items.filter((i) => i.state !== 'leaving').length;
-  const level = Math.min(1, state.t / 90);                 // 時間とともに、少しずつ忙しくなる
-  if (active < 2 || (active < 6 && Math.random() < 0.65 + 0.2 * level)) spawn(); else serveOne();
-  state.nextEvent = state.t + (5.0 - 2.0 * level) * (0.8 + Math.random() * 0.4);
+function beginWork(name) {
+  run.at = name; run.mode = 'work'; run.workT = 0; run.settleT = 0; run.tasks = [];
+  const landed = () => state.items.filter((i) => i.state === 'landed');
+  if (name === 'K') {
+    // 新しい注文: テーブルを選び、近い順に回る
+    const tables = shuffle(TABLES.map((t) => t.id)).slice(0, ORDERS_MIN + Math.floor(Math.random() * (ORDERS_MAX - ORDERS_MIN + 1)));
+    run.orders = tables.map((t) => ({ table: t, kind: Math.random() < 0.7 ? 'meal' : 'cupWater' }));
+    run.next = [...orderStops(tables), 'W', 'K']; run.trips++;
+    run.orders.forEach((o, i) => run.tasks.push({ at: 0.3 + i * ITEM_GAP, fn: () => spawnItem({ kind: o.kind, table: o.table }) }));
+  } else if (name === 'W') {
+    landed().filter((i) => !i.table).forEach((it, k) => run.tasks.push({ at: 0.3 + k * 0.35, fn: () => leave(it) }));
+  } else {
+    const tid = STOPS[name].table;
+    run.tasks.push({ at: 0.3, fn: () => landed().filter((i) => i.table === tid).forEach(leave) });
+    const n = Math.random() < 0.35 ? 2 : 1; // 空き皿(バッシング)
+    for (let j = 0; j < n; j++) run.tasks.push({ at: 1.5 + j * ITEM_GAP, fn: () => spawnItem(Math.random() < 0.7 ? { kind: 'plates', n: 1 + Math.floor(Math.random() * 2), dirty: true } : { kind: 'cupEmpty', dirty: true }) });
+  }
+}
+function leave(it) { if (it.state !== 'landed') return; it.state = 'leaving'; it.leaveT = state.t; playServe(); }
+const settled = () => state.items.every((i) => i.state === 'landed' && state.t - i.landT >= WEIGHT_RAMP);
+
+function updateRun(dt) {
+  if (run.mode === 'turn') {
+    if (walker.turnTo(yawOf(...STOPS[run.at].face), dt)) beginWork(run.at);
+  } else if (run.mode === 'work') {
+    run.workT += dt;
+    while (run.tasks.length && run.workT >= run.tasks[0].at) run.tasks.shift().fn();
+    if (!run.tasks.length && settled()) { run.settleT += dt; if (run.settleT >= 0.6) depart(); } else run.settleT = 0;
+  } else if (run.mode === 'walk') {
+    if (walker.update(dt)) { run.mode = 'turn'; run.at = run.to; }
+  }
+}
+function depart() {
+  const to = run.next.shift();
+  run.to = to; run.mode = 'walk';
+  walker.go(routeBetween(run.at, to));
 }
 
 // ---------- 入力 ----------
@@ -157,7 +206,7 @@ $('showgauge').addEventListener('change', (e) => { $('gaugebox').style.display =
 
 function reset() {
   for (const it of state.items) { it.mesh.parent && it.mesh.parent.remove(it.mesh); it.mark && it.mark.parent && it.mark.parent.remove(it.mark); }
-  state.gameId++; state.items = []; state.t = 0; state.served = 0; state.nextEvent = 1.5; state.judge = new Judge(); state.phase = 'play';
+  state.gameId++; state.items = []; state.t = 0; state.served = 0; state.bussed = 0; state.judge = new Judge(); state.phase = 'play'; runReset(); rig.position.set(NODES.K[0], 0, NODES.K[1]); rig.rotation.y = walker.ry;
   setP(0, 0); $('center').classList.add('hidden');
 }
 $('start').addEventListener('click', () => { initAudio(); reset(); });
@@ -183,13 +232,12 @@ function updateItems(dt) {
       const k = (state.t - it.leaveT) / LEAVE_SEC;
       it.w = it.mass * (1 - ease(k));
       it.mesh.position.set(it.x, TRAY_TOP + ease(k) * 1.2, it.z);
-      if (k >= 1) { it.state = 'gone'; it.mesh.parent.remove(it.mesh); state.served++; }
+      if (k >= 1) { it.state = 'gone'; it.mesh.parent.remove(it.mesh); if (it.table) state.served++; else state.bussed++; }
     }
   }
   state.items = state.items.filter((i) => i.state !== 'gone');
 }
 
-const FLOOR_Y = -1.6;
 function startFalling(G) {
   state.phase = 'falling'; state.overAt = state.t; state.broke = false;
   const gid = state.gameId;
@@ -206,7 +254,7 @@ function startFalling(G) {
     if (gid !== state.gameId) return;
     state.phase = 'over';
     $('title').textContent = 'ゲームオーバー';
-    $('msg').innerHTML = `${state.judge.over === 'instant' ? 'お盆が大きく傾いて、お皿が落ちました。' : '危険な傾きが2秒続いて、お皿が落ちました。'}<br>生き残った時間: ${state.t.toFixed(1)} 秒 / 運んだ数: ${state.served}`;
+    $('msg').innerHTML = `${state.judge.over === 'instant' ? 'お盆が大きく傾いて、お皿が落ちました。' : '危険な傾きが2秒続いて、お皿が落ちました。'}<br>生き残った時間: ${state.t.toFixed(1)} 秒 / 提供 ${state.served} / 下膳 ${state.bussed}`;
     $('start').textContent = 'もう一度';
     $('center').classList.remove('hidden');
   }, 2600);
@@ -224,7 +272,7 @@ function updateFalling(dt) {
       const out = Math.hypot(it.x, it.z) > 1.0 + 0.1;
       if (out) {
         // 縁を越えた: 世界の座標に移して、滑っていた速さのまま落ちる
-        const v = new THREE.Vector3(s.vx, 0, s.vz).applyQuaternion(tray.quaternion);
+        const v = new THREE.Vector3(s.vx, 0, s.vz).applyQuaternion(tray.getWorldQuaternion(new THREE.Quaternion()));
         scene.attach(it.mesh);
         s.free = true; s.v = v;
       }
@@ -242,7 +290,7 @@ function updateFalling(dt) {
 
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const dt = Math.min(0.05, (now - last) / 1000) * (window.__timeScale || 1); last = now;
 
   // キーボード
   const sp = 40 * dt;
@@ -257,15 +305,18 @@ function frame(now) {
   let G = { x: 0, z: 0 }, R = { x: 0, z: 0 };
   if (state.phase === 'play') {
     state.t += dt;
-    if (state.t >= state.nextEvent) scheduleEvent();
+    updateRun(dt);
     updateItems(dt);
   }
   R = loadAngle(state.items.filter((i) => i.state === 'landed' || i.state === 'leaving'));
+  if (window.__autoBalance && state.phase === 'play') setP(R.x, R.z); // テスト用: 荷重を自動で打ち消す
   G = tilt(R, state.P);
   if (state.phase === 'play') {
     const over = state.judge.step(G, dt);
     if (over) startFalling(G);
   }
+
+  rig.position.set(walker.x, 0, walker.z); rig.rotation.y = walker.ry;
 
   // お盆の傾き(右が下がる = 左右の傾きが正、手前が下がる = 前後の傾きが正)
   const vx = Math.max(-70, Math.min(70, G.x)), vz = Math.max(-70, Math.min(70, G.z));
@@ -284,7 +335,7 @@ function frame(now) {
 function drawHud(R, G) {
   const m = mag(G);
   $('time').textContent = `${state.t.toFixed(1)} 秒`;
-  $('served').textContent = `運んだ数 ${state.served}`;
+  $('served').textContent = `提供 ${state.served} / 下膳 ${state.bussed}`;
   $('pxv').textContent = `${state.P.x.toFixed(1)}°`; $('pzv').textContent = `${state.P.z.toFixed(1)}°`;
   const fill = $('barfill'), fill2 = $('barfill2');
   fill2.style.width = `${Math.min(100, (m / DEAD) * 100)}%`;
@@ -321,17 +372,59 @@ function drawHud(R, G) {
     const x = c + it.x * k, y = c + it.z * k;
     if (it.state === 'marker') {
       mp.fillStyle = `rgba(224,48,30,${0.3 + 0.7 * Math.abs(Math.sin((state.t - it.t0) * Math.PI * 3))})`;
-      mp.beginPath(); mp.arc(x, y, it.kind === 'plates' ? 34 : 18, 0, Math.PI * 2); mp.fill(); continue;
+      mp.beginPath(); mp.arc(x, y, isPlate(it.kind) ? 34 : 18, 0, Math.PI * 2); mp.fill(); continue;
     }
-    if (it.kind === 'plates') {
+    if (it.kind === 'meal') {
+      mp.fillStyle = '#fff'; mp.strokeStyle = '#a5541f'; mp.lineWidth = 5; mp.beginPath(); mp.arc(x, y, 34, 0, Math.PI * 2); mp.fill(); mp.stroke();
+      mp.fillStyle = '#6b3a22'; mp.beginPath(); mp.arc(x - 6, y, 16, 0, Math.PI * 2); mp.fill();
+      mp.fillStyle = '#222'; mp.font = 'bold 24px sans-serif'; mp.textAlign = 'center'; mp.fillText(`T${it.table}`, x, y + 48); mp.textAlign = 'start';
+    } else if (it.kind === 'plates') {
       mp.fillStyle = '#fff'; mp.strokeStyle = '#555'; mp.lineWidth = 3; mp.beginPath(); mp.arc(x, y, 34, 0, Math.PI * 2); mp.fill(); mp.stroke();
       mp.fillStyle = '#222'; mp.font = 'bold 26px sans-serif'; mp.textAlign = 'center'; mp.fillText(`×${it.n}`, x, y + 9); mp.textAlign = 'start';
     } else {
       mp.fillStyle = it.kind === 'cupWater' ? '#3b8fd6' : '#fff'; mp.strokeStyle = '#555'; mp.lineWidth = 3;
       mp.beginPath(); mp.arc(x, y, 18, 0, Math.PI * 2); mp.fill(); mp.stroke();
+      if (it.table) { mp.fillStyle = '#222'; mp.font = 'bold 24px sans-serif'; mp.textAlign = 'center'; mp.fillText(`T${it.table}`, x, y + 40); mp.textAlign = 'start'; }
     }
   }
+  drawRestaurantMap();
 }
 
-window.__game = { state, reset, setP }; // テスト用
+// 店内の地図(右上): 自分の位置、行き先、運んでいる注文のテーブル
+function drawRestaurantMap() {
+  const cv = $('rmap'), g = cv.getContext('2d'), sc = cv.width / (ROOM.x1 - ROOM.x0);
+  const X = (x) => (x - ROOM.x0) * sc, Z = (z) => (z - ROOM.z0) * sc;
+  g.clearRect(0, 0, cv.width, cv.height);
+  g.fillStyle = '#f6efdc'; g.fillRect(0, 0, cv.width, cv.height);
+  g.fillStyle = '#f0d36a99'; g.fillRect(X(-20), Z(-14), 8 * sc, 12 * sc);
+  g.fillStyle = '#7fc0e499'; g.fillRect(X(12), Z(-14), 8 * sc, 12 * sc);
+  g.fillStyle = '#c9835a55'; g.fillRect(X(-10.5), Z(0.75), 21 * sc, 11.5 * sc);
+  g.fillStyle = '#555'; g.font = `bold ${1.9 * sc}px sans-serif`; g.textAlign = 'center';
+  g.fillText('キッチン', X(-16), Z(-8)); g.fillText('洗い場', X(16), Z(-8));
+  const orderTables = new Set(state.items.filter((i) => i.table).map((i) => i.table));
+  const target = run.mode === 'walk' ? run.to : null;
+  for (const t of TABLES) {
+    const want = orderTables.has(t.id), isTarget = target === 't' + t.id;
+    g.fillStyle = want ? '#e0a23a' : '#b98552'; g.strokeStyle = isTarget ? '#c2352b' : '#6f4a2a'; g.lineWidth = isTarget ? 3 : 1;
+    g.beginPath(); g.arc(X(t.x), Z(t.z), 1.5 * sc, 0, Math.PI * 2); g.fill(); g.stroke();
+    g.fillStyle = '#2b2118'; g.font = `bold ${2.4 * sc}px sans-serif`; g.fillText(String(t.id), X(t.x), Z(t.z) + 0.85 * sc); g.font = `bold ${1.9 * sc}px sans-serif`;
+  }
+  // 行き先(点滅)
+  const dest = run.mode === 'walk' ? run.to : (run.next && run.next[0]);
+  if (dest) {
+    const n = NODES[STOPS[dest].node];
+    g.strokeStyle = `rgba(194,53,43,${0.4 + 0.6 * Math.abs(Math.sin(state.t * 4))})`; g.lineWidth = 3;
+    g.beginPath(); g.arc(X(n[0]), Z(n[1]), 2.2 * sc, 0, Math.PI * 2); g.stroke();
+  }
+  // 自分(三角形が進む向き)
+  g.save(); g.translate(X(walker.x), Z(walker.z)); g.rotate(-walker.ry);
+  g.fillStyle = '#26c'; g.beginPath(); g.moveTo(0, -2.2 * sc); g.lineTo(1.5 * sc, 1.6 * sc); g.lineTo(-1.5 * sc, 1.6 * sc); g.closePath(); g.fill();
+  g.restore(); g.textAlign = 'start';
+  // 次の行き先の文字
+  const seq = [run.mode === 'walk' ? run.to : null, ...run.next].filter(Boolean);
+  const label = run.mode === 'work' ? `${STOPS[run.at].label}で作業中` : `行き先: ${seq.slice(0, 3).map((n) => STOPS[n].label).join(' → ')}`;
+  if ($('route').textContent !== label) $('route').textContent = label;
+}
+
+window.__game = { state, reset, setP, run, walker, rig }; // テスト用
 requestAnimationFrame(frame);

@@ -1,0 +1,109 @@
+// 店内の配置と、ウェイターの歩き方(画面に依存しない部分)
+// 座標: x は右が正、z は手前が正(3D の世界と同じ)。長さの単位は、お盆の半径 = 1。
+
+export const FLOOR_Y = -1.6;
+export const ROOM = { x0: -20, x1: 20, z0: -14, z1: 14 };
+
+// 通路の交点
+export const NODES = {
+  K: [-16, -6], KA: [-16, -1], CL: [-3, -1], CR: [3, -1], WA: [16, -1], W: [16, -6],
+  a1: [-6, 5.5], a2: [-3, 5.5], a3: [0, 5.5], a4: [3, 5.5], a5: [6, 5.5],
+};
+const EDGES = [['K', 'KA'], ['KA', 'CL'], ['CL', 'CR'], ['CR', 'WA'], ['WA', 'W'], ['CL', 'a2'], ['CR', 'a4'],
+  ['a1', 'a2'], ['a2', 'a3'], ['a3', 'a4'], ['a4', 'a5']];
+
+// テーブル6つ。手前の列(1〜3)は奥を向き、奥の列(4〜6)は手前を向いて立つ
+export const TABLES = [
+  { id: 1, x: -6, z: 3.2, stop: 'a1', face: [0, -1] },
+  { id: 2, x: 0, z: 3.2, stop: 'a3', face: [0, -1] },
+  { id: 3, x: 6, z: 3.2, stop: 'a5', face: [0, -1] },
+  { id: 4, x: -6, z: 7.8, stop: 'a1', face: [0, 1] },
+  { id: 5, x: 0, z: 7.8, stop: 'a3', face: [0, 1] },
+  { id: 6, x: 6, z: 7.8, stop: 'a5', face: [0, 1] },
+];
+
+// 立ち止まる場所
+export const STOPS = {
+  K: { name: 'K', label: 'キッチン', node: 'K', face: [-1, 0] },
+  W: { name: 'W', label: '洗い場', node: 'W', face: [1, 0] },
+};
+for (const t of TABLES) STOPS['t' + t.id] = { name: 't' + t.id, label: `テーブル${t.id}`, node: t.stop, face: t.face, table: t.id };
+
+// ---- 最短の道 ----
+const adj = {};
+for (const [a, b] of EDGES) {
+  const d = Math.hypot(NODES[a][0] - NODES[b][0], NODES[a][1] - NODES[b][1]);
+  (adj[a] ||= []).push([b, d]); (adj[b] ||= []).push([a, d]);
+}
+export function findPath(from, to) {
+  const dist = { [from]: 0 }, prev = {}, todo = new Set(Object.keys(NODES));
+  while (todo.size) {
+    let u = null;
+    for (const n of todo) if (dist[n] !== undefined && (u === null || dist[n] < dist[u])) u = n;
+    if (u === null || u === to) break;
+    todo.delete(u);
+    for (const [v, d] of adj[u]) if (dist[v] === undefined || dist[u] + d < dist[v]) { dist[v] = dist[u] + d; prev[v] = u; }
+  }
+  const path = [to]; while (path[0] !== from) { if (!prev[path[0]]) return null; path.unshift(prev[path[0]]); }
+  return path;
+}
+export const pathPoints = (names) => names.map((n) => NODES[n]);
+export function pathLength(names) {
+  let s = 0; for (let i = 1; i < names.length; i++) s += Math.hypot(NODES[names[i]][0] - NODES[names[i - 1]][0], NODES[names[i]][1] - NODES[names[i - 1]][1]);
+  return s;
+}
+// 行き先(stop の名前)から、道の点の列を作る
+export const routeBetween = (fromStop, toStop) => pathPoints(findPath(STOPS[fromStop].node, STOPS[toStop].node));
+
+// テーブルの番号の集まりを、近い順に回る並びにする(キッチンから出発)
+export function orderStops(tableIds, from = 'K') {
+  const left = tableIds.map((i) => 't' + i), out = []; let cur = from;
+  while (left.length) {
+    let bi = 0, bd = Infinity;
+    left.forEach((s, i) => { const d = pathLength(findPath(STOPS[cur].node, STOPS[s].node)); if (d < bd) { bd = d; bi = i; } });
+    cur = left.splice(bi, 1)[0]; out.push(cur);
+  }
+  return out;
+}
+
+// ---- 歩く ----
+export const WALK_SPEED = 4.5; // 1 秒に進む長さ
+export const WALK_ACC = 7;
+const TAU = Math.PI * 2;
+export const yawOf = (dx, dz) => Math.atan2(-dx, -dz); // 世界で (dx,dz) の向きを向く、y 軸まわりの回転
+export const angDiff = (a, b) => { let d = (b - a) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; };
+
+export class Walker {
+  constructor(p, ry) { this.x = p[0]; this.z = p[1]; this.ry = ry; this.v = 0; this.pts = []; }
+  go(points) { this.pts = points.slice(1).map((p) => p.slice()); }
+  get moving() { return this.pts.length > 0; }
+  remaining() {
+    let r = 0, x = this.x, z = this.z;
+    for (const p of this.pts) { r += Math.hypot(p[0] - x, p[1] - z); x = p[0]; z = p[1]; }
+    return r;
+  }
+  // 向きを ry に合わせる。合ったら true
+  turnTo(ry, dt, rate = 4) {
+    const d = angDiff(this.ry, ry);
+    this.ry += Math.sign(d) * Math.min(Math.abs(d), rate * dt);
+    return Math.abs(angDiff(this.ry, ry)) < 0.02;
+  }
+  // 着いたら true
+  update(dt, speed = WALK_SPEED, acc = WALK_ACC) {
+    if (!this.pts.length) { this.v = 0; return true; }
+    let t = this.pts[0], dx = t[0] - this.x, dz = t[1] - this.z, d = Math.hypot(dx, dz);
+    const want = yawOf(dx, dz);
+    if (d > 1e-6) this.turnTo(want, dt, 5);
+    const cap = speed * (0.4 + 0.6 * Math.max(0, Math.cos(angDiff(this.ry, want))));
+    const vmax = Math.min(cap, Math.sqrt(2 * acc * this.remaining()) + 0.3);
+    this.v += Math.sign(vmax - this.v) * Math.min(Math.abs(vmax - this.v), acc * 1.5 * dt);
+    let step = this.v * dt;
+    while (step > 0 && this.pts.length) {
+      t = this.pts[0]; dx = t[0] - this.x; dz = t[1] - this.z; d = Math.hypot(dx, dz);
+      if (step >= d) { this.x = t[0]; this.z = t[1]; step -= d; this.pts.shift(); }
+      else { this.x += (dx / d) * step; this.z += (dz / d) * step; step = 0; }
+    }
+    if (!this.pts.length) { this.v = 0; return true; }
+    return false;
+  }
+}
