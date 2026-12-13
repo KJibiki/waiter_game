@@ -105,9 +105,9 @@ export class Bgm {
     const iv = (B ? BASS_B : BASS_A)[s];
     if (iv !== null) {
       const bn = root + 12 + (iv >= 12 ? iv - 12 : iv);   // 130Hz前後(ノートPCのスピーカーでも出る高さ)
-      this.voice('sawtooth', [mtof(bn), mtof(bn) * 1.005], t, STEP * 1.05, 0.34, 900 + (s % 4 === 2 ? 1400 : 0), 0.003, this.bass);
-      this.voice('square', [mtof(bn - 12)], t, STEP * 1.2, 0.22, 500, 0.003, this.bass);
-      this.voice('sine', [mtof(bn - 12)], t, STEP * 1.6, 0.3, 300, 0.003, 0);
+      this.voice('sawtooth', [mtof(bn), mtof(bn) * 1.005], t, STEP * 1.05, 0.23, 900 + (s % 4 === 2 ? 1400 : 0), 0.003, this.bass);
+      this.voice('square', [mtof(bn - 12)], t, STEP * 1.2, 0.15, 500, 0.003, this.bass);
+      this.voice('sine', [mtof(bn - 12)], t, STEP * 1.6, 0.2, 300, 0.003, 0);
     }
     // パッド(のばす和音)
     if (s === 0) for (const m of chord) this.voice('sawtooth', [mtof(m - 12), mtof(m - 12) * 1.004], t, STEP * 15, 0.03, 1800, 0.25, 0);
@@ -116,9 +116,9 @@ export class Bgm {
     // 主旋律(2本を少しずらして厚くする)、ハモり、1オクターブ下
     for (const [p, m, l] of MELODY[bar]) if (p === s) {
       const d = STEP * l * 0.92;
-      this.voice('sawtooth', [mtof(m), mtof(m) * 1.007], t, d, 0.08, 4200, 0.008, 0);
-      this.voice('square', [mtof(harmony(m, chord))], t, d, 0.05, 2800, 0.01, 0);
-      this.voice('square', [mtof(m - 12)], t, d, 0.03, 1800, 0.01, 0);
+      this.voice('sawtooth', [mtof(m), mtof(m) * 1.007], t, d, 0.13, 4500, 0.008, 0);
+      this.voice('square', [mtof(harmony(m, chord))], t, d, 0.075, 3000, 0.01, 0);
+      this.voice('square', [mtof(m - 12)], t, d, 0.04, 2000, 0.01, 0);
     }
     // ドラム
     if (s % 4 === 0 || (s === 10 && bar % 2 === 1) || (B && s === 14)) this.kick(t);
@@ -143,11 +143,11 @@ export class Bgm {
   kick(t) {
     const c = this.ctx, o = c.createOscillator(), g = c.createGain();
     o.frequency.setValueAtTime(200, t); o.frequency.exponentialRampToValueAtTime(52, t + 0.1);
-    g.gain.setValueAtTime(1.0, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+    g.gain.setValueAtTime(0.8, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
     this.noiseHit(t, 0.012, 2500, 0.2);
     o.connect(g).connect(this.drum); o.start(t); o.stop(t + 0.25);
     // ポンプ効果: 旋律・低音の音量を、いったん下げて、すぐに戻す
-    const dg = this.duck.gain; dg.cancelScheduledValues(t); dg.setValueAtTime(0.35, t); dg.linearRampToValueAtTime(1, t + 0.18);
+    const dg = this.duck.gain; dg.cancelScheduledValues(t); dg.setValueAtTime(0.5, t); dg.linearRampToValueAtTime(1, t + 0.18);
   }
   snare(t, vol) {
     this.noiseHit(t, 0.16, 1400, vol);
