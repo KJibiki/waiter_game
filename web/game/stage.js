@@ -6,11 +6,18 @@ export const ROOM = { x0: -20, x1: 20, z0: -14, z1: 14 };
 
 // 通路の交点
 export const NODES = {
-  K: [-16, -6], KA: [-16, -1], CL: [-3, -1], CR: [3, -1], WA: [16, -1], W: [16, -6],
+  K: [-15.6, -6], KA: [-15.6, -1], CL: [-3, -1], CR: [3, -1], WA: [15.6, -1], W: [15.6, -6],
   a1: [-6, 5.5], a2: [-3, 5.5], a3: [0, 5.5], a4: [3, 5.5], a5: [6, 5.5],
 };
 const EDGES = [['K', 'KA'], ['KA', 'CL'], ['CL', 'CR'], ['CR', 'WA'], ['WA', 'W'], ['CL', 'a2'], ['CR', 'a4'],
   ['a1', 'a2'], ['a2', 'a3'], ['a3', 'a4'], ['a4', 'a5']];
+
+// キッチン(左)と洗い場(右)。カウンターの向こう側に、シェフと洗い場の人が立つ
+export const KITCHEN = { counterX: -17.6, slotsZ: [-9, -7.8, -6.6, -5.4], chefs: [{ x: -18.7, z: -9.6 }, { x: -18.7, z: -6.2 }] };
+export const WASH = { counterX: 17.6, lady: { x: 18.7, z: -9.0 }, sinkZ: -10.2, cleanZ: [-7.2, -6.2, -5.2, -4.2] };
+export const COUNTER_TOP = FLOOR_Y + 1.3; // カウンターの天板の高さ
+// ボックス席: テーブルを2つの長椅子ではさむ。通路側(手前/奥)が開いている
+export const BOOTH = { tableW: 1.6, tableL: 2.6, benchX: 1.3, backX: 1.85, seatTop: FLOOR_Y + 0.6 };
 
 // テーブル6つ。手前の列(1〜3)は奥を向き、奥の列(4〜6)は手前を向いて立つ
 export const TABLES = [
