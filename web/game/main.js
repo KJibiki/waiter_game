@@ -4,6 +4,7 @@ import { ROOM, NODES, TABLES, STOPS, ZONES, FLOOR_Y, routeBetween, orderStops, W
 import { RestaurantView } from './stage3d.js';
 import { Restaurant } from './restaurant.js';
 import { makeItemMesh } from './props.js';
+import { Bgm } from './bgm.js';
 
 const $ = (id) => document.getElementById(id);
 const DEG = Math.PI / 180;
@@ -231,7 +232,10 @@ function reset() {
   state.gameId++; state.items = []; state.t = 0; state.served = 0; state.bussed = 0; state.judge = new Judge(); state.phase = 'play'; runReset(); rig.position.set(NODES.K[0], 0, NODES.K[1]); rig.rotation.y = walker.ry;
   setP(0, 0); $('center').classList.add('hidden');
 }
-$('start').addEventListener('click', () => { initAudio(); reset(); });
+const bgm = new Bgm();
+$('bgmon').addEventListener('change', (e) => { bgm.setOn(e.target.checked); });
+$('bgmvol').addEventListener('input', (e) => { bgm.setVolume(e.target.value / 100); });
+$('start').addEventListener('click', () => { initAudio(); reset(); bgm.running = true; bgm.start(actx); });
 
 // ---------- 更新 ----------
 function updateItems(dt) {
@@ -261,6 +265,7 @@ function updateItems(dt) {
 }
 
 function startFalling(G) {
+  bgm.running = false; bgm.stop();
   state.phase = 'falling'; state.overAt = state.t; state.broke = false;
   const gid = state.gameId;
   for (const it of state.items) {
@@ -457,5 +462,6 @@ function drawRestaurantMap() {
   if ($('route').textContent !== label) $('route').textContent = label;
 }
 
-window.__game = { state, reset, setP, run, walker, rig, rest, camera }; // テスト用
+window.__game = { state, reset, setP, run, walker, rig, rest, camera };
+window.__bgm = bgm; // テスト用
 requestAnimationFrame(frame);
