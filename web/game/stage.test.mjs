@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { findPath, pathLength, orderStops, Walker, STOPS, routeBetween, yawOf, angDiff, TABLES, NODES, WALK_SPEED } from './stage.js';
 
 // 道
-assert.deepEqual(findPath('K', 'W'), ['K', 'KA', 'CL', 'CR', 'WA', 'W']);
-assert.deepEqual(findPath('K', 'a3'), ['K', 'KA', 'CL', 'a2', 'a3']);
+assert.deepEqual(findPath('K', 'W'), ['K', 'CL', 'W']);
+assert.deepEqual(findPath('K', 'a3'), ['K', 'CL', 'a2', 'a3']);
 assert.ok(pathLength(findPath('K', 'a1')) < pathLength(findPath('K', 'a5')));
 for (const a of Object.keys(NODES)) for (const b of Object.keys(NODES)) assert.ok(findPath(a, b), `${a}->${b}`);
 
@@ -35,7 +35,8 @@ for (const a of names) for (const b of names) {
   maxT = Math.max(maxT, t);
 }
 console.log('最も長い移動の時間(秒):', maxT.toFixed(1));
-assert.ok(maxT < 15);
+assert.ok(maxT < 10);
+console.log('キッチン→洗い場の長さ:', pathLength(findPath('K', 'W')).toFixed(1));
 
 // 着いたあと、向きを合わせられる
 const w = new Walker(NODES.K, yawOf(-1, 0)); w.go(routeBetween('K', 't4'));

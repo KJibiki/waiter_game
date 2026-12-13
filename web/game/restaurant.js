@@ -10,7 +10,7 @@ export const T = {
   eat: [10, 16],       // 食べている時間
   wash: 2.5,           // 皿を1枚洗う時間
 };
-export const CLEAN_MAX = 8; // 洗い場に置いておける洗い済みの皿
+export const CLEAN_MAX = 10; // 洗い場に置いておける洗い済みの皿
 const rnd = (rng, [a, b]) => a + rng() * (b - a);
 
 export class Restaurant {

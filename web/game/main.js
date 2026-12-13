@@ -1,6 +1,6 @@
 import * as THREE from './lib/three.module.js';
 import { X0, DANGER_MIN, DEAD, DANGER_SEC, WEIGHT_RAMP, itemMass, ease, loadAngle, tilt, mag, Judge } from './logic.js';
-import { ROOM, NODES, TABLES, STOPS, FLOOR_Y, routeBetween, orderStops, Walker, yawOf } from './stage.js';
+import { ROOM, NODES, TABLES, STOPS, ZONES, FLOOR_Y, routeBetween, orderStops, Walker, yawOf } from './stage.js';
 import { RestaurantView } from './stage3d.js';
 import { Restaurant } from './restaurant.js';
 import { makeItemMesh } from './props.js';
@@ -104,7 +104,8 @@ function spawnItem(spec) {
 //   洗い場  : 空き皿を下ろし、洗い終わった皿を載せる
 const LOAD_MAX = 10;     // 1回に載せる料理の数
 const MAX_ITEMS = 10;    // お盆に載せる物の上限
-const CLEAN_TAKE = 6;    // 洗い場から持っていく皿の枚数の上限
+const CLEAN_TAKE = 10;   // 洗い場から持っていく皿の枚数の上限
+const MAX_STACK = 5;     // 皿を重ねる枚数の上限
 const ITEM_GAP = 0.6;    // 物が1つずつ載る間隔(秒)
 const START = STOPS.K;
 const walker = new Walker(NODES.K, yawOf(...START.face));
@@ -133,7 +134,7 @@ function beginWork(name) {
     run.tasks.push({ at: 0.3 + dirty.length * 0.35 + 1.2, fn: () => {
       let n = Math.min(CLEAN_TAKE, rest.wash.clean), k = 0;
       while (n > 0 && trayCount() + k < MAX_ITEMS) {
-        const m = Math.min(2, n); rest.takeClean(m); n -= m;
+        const m = Math.min(MAX_STACK, n); rest.takeClean(m); n -= m;
         run.tasks.push({ at: run.workT + 0.1 + k * ITEM_GAP, fn: () => { if (!spawnItem({ kind: 'plates', n: m, clean: true })) rest.wash.clean += m; } }); k++;
       }
     } });
@@ -144,7 +145,7 @@ function beginWork(name) {
     run.tasks.push({ at: 1.5, fn: () => {
       let p = tb.dirty.p, c = tb.dirty.c, k = 0;
       while ((p > 0 || c > 0) && trayCount() + k < MAX_ITEMS) {
-        const spec = p > 0 ? { kind: 'plates', n: Math.min(2, p), dirty: true } : { kind: 'cupEmpty', dirty: true };
+        const spec = p > 0 ? { kind: 'plates', n: Math.min(MAX_STACK, p), dirty: true } : { kind: 'cupEmpty', dirty: true };
         const used = spec.kind === 'plates' ? [spec.n, 0] : [0, 1];
         run.tasks.push({ at: run.workT + 0.1 + k * ITEM_GAP, fn: () => { if (spawnItem(spec)) rest.takeDirty(tid, used[0], used[1]); } });
         p -= used[0]; c -= used[1]; k++;
@@ -419,11 +420,12 @@ function drawRestaurantMap() {
   const X = (x) => (x - ROOM.x0) * sc, Z = (z) => (z - ROOM.z0) * sc;
   g.clearRect(0, 0, cv.width, cv.height);
   g.fillStyle = '#f6efdc'; g.fillRect(0, 0, cv.width, cv.height);
-  g.fillStyle = '#f0d36a99'; g.fillRect(X(-20), Z(-14), 8 * sc, 12 * sc);
-  g.fillStyle = '#7fc0e499'; g.fillRect(X(12), Z(-14), 8 * sc, 12 * sc);
-  g.fillStyle = '#c9835a55'; g.fillRect(X(-10.5), Z(0.75), 21 * sc, 11.5 * sc);
+  const zr = (c, z) => { g.fillStyle = c; g.fillRect(X(z.x0), Z(z.z0), (z.x1 - z.x0) * sc, (z.z1 - z.z0) * sc); };
+  zr('#f0d36a99', ZONES.kitchen); zr('#7fc0e499', ZONES.wash); zr('#c9835a55', ZONES.hall);
+  g.fillStyle = '#7a5a3a'; g.fillRect(X(-13), Z(-8), 9 * sc, 1.2 * sc); g.fillRect(X(-2), Z(-8), 9 * sc, 1.2 * sc); // カウンター
+  g.fillStyle = '#b8412e'; g.fillRect(X(-1.7), Z(13.4), 3.4 * sc, 0.6 * sc); // 入口
   g.fillStyle = '#555'; g.font = `bold ${1.9 * sc}px sans-serif`; g.textAlign = 'center';
-  g.fillText('キッチン', X(-16), Z(-8)); g.fillText('洗い場', X(16), Z(-8));
+  g.fillText('キッチン', X(-11), Z(-11)); g.fillText('洗い場', X(3), Z(-11)); g.fillText('入口', X(0), Z(12.6));
   const carriedTables = new Set(state.items.filter((i) => i.table).map((i) => i.table));
   const target = run.mode === 'walk' ? run.to : null;
   for (const t of TABLES) {
@@ -436,7 +438,7 @@ function drawRestaurantMap() {
     g.font = `bold ${1.9 * sc}px sans-serif`;
   }
   g.fillStyle = '#2b2118'; g.font = `bold ${1.6 * sc}px sans-serif`;
-  g.fillText(`料理 ${rest.readyCount()}`, X(-16), Z(-5.2)); g.fillText(`洗済 ${rest.wash.clean}`, X(16), Z(-5.2));
+  g.fillText(`料理 ${rest.readyCount()}`, X(-8.5), Z(-4.4)); g.fillText(`洗済 ${rest.wash.clean}`, X(4), Z(-4.4));
   g.font = `bold ${1.9 * sc}px sans-serif`;
   // 行き先(点滅)
   const dest = run.mode === 'walk' ? run.to : (run.next && run.next[0]);
@@ -455,5 +457,5 @@ function drawRestaurantMap() {
   if ($('route').textContent !== label) $('route').textContent = label;
 }
 
-window.__game = { state, reset, setP, run, walker, rig, rest }; // テスト用
+window.__game = { state, reset, setP, run, walker, rig, rest, camera }; // テスト用
 requestAnimationFrame(frame);

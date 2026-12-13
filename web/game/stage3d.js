@@ -1,8 +1,8 @@
 // 店内の 3D(床、壁、キッチン、洗い場、ボックス席、人)と、店の状態(Restaurant)に合わせた見た目の更新
 import * as THREE from './lib/three.module.js';
-import { ROOM, TABLES, FLOOR_Y, KITCHEN, WASH, COUNTER_TOP, BOOTH } from './stage.js';
+import { ROOM, TABLES, FLOOR_Y, KITCHEN, WASH, COUNTER_Z, COUNTER_TOP, BOOTH, ZONES } from './stage.js';
 import { makeItemMesh } from './props.js';
-import { SLOTS } from './restaurant.js';
+import { SLOTS, CLEAN_MAX } from './restaurant.js';
 
 const std = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...extra });
 
@@ -69,10 +69,12 @@ export class RestaurantView {
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ map: tt, roughness: 1 }));
     floor.rotation.x = -Math.PI / 2; floor.position.set(0, FLOOR_Y, 0); add(floor);
     const zone = (color, w, d, x, z) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.position.set(x, FLOOR_Y + 0.01, z); add(m); };
-    zone(0xf0d36a, 8, 12, -16, -8); zone(0x7fc0e4, 8, 12, 16, -8); zone(0xc9835a, 21, 11.5, 0, 6.5);
-    decal(7, 2.2, -16, -11.8, textTexture('キッチン', 512, 160));
-    decal(7, 2.2, 16, -11.8, textTexture('洗い場', 512, 160));
-    decal(7, 2.2, 0, 12.6, textTexture('ホール', 512, 160));
+    const Zr = (c, z) => zone(c, z.x1 - z.x0, z.z1 - z.z0, (z.x0 + z.x1) / 2, (z.z0 + z.z1) / 2);
+    Zr(0xf0d36a, ZONES.kitchen); Zr(0x7fc0e4, ZONES.wash); Zr(0xc9835a, ZONES.hall);
+    decal(5, 1.6, -8, -3.6, textTexture('キッチン', 512, 160));
+    decal(5, 1.6, 0.5, -3.6, textTexture('洗い場', 512, 160));
+    decal(5, 1.6, 0, 9.0, textTexture('ホール', 512, 160));
+    decal(4, 2, 0, 12.2, textTexture('入口', 384, 192, { bg: '#b8412e', color: '#ffffff' }));
 
     // 壁
     const wall = std(0xe9dcc0), base = std(0x8a6a4a);
@@ -82,33 +84,44 @@ export class RestaurantView {
     box(W, 0.5, 0.1, base, 0, FLOOR_Y + 0.25, ROOM.z0 + 0.05); box(W, 0.5, 0.1, base, 0, FLOOR_Y + 0.25, ROOM.z1 - 0.05);
     box(0.1, 0.5, D, base, ROOM.x0 + 0.05, FLOOR_Y + 0.25, 0); box(0.1, 0.5, D, base, ROOM.x1 - 0.05, FLOOR_Y + 0.25, 0);
 
-    // カウンター(キッチン・洗い場)
+    // 奥の壁ぎわの、1本のカウンター(左がキッチン、右が洗い場)
     const counterMat = std(0x7a5a3a), steel = std(0xb8bec4, { roughness: 0.4, metalness: 0.5 }), CH = 1.3;
-    for (const x of [KITCHEN.counterX, WASH.counterX]) {
-      box(1.2, CH, 9, counterMat, x, FLOOR_Y + CH / 2, -8.5);
-      box(1.25, 0.06, 9.05, steel, x, FLOOR_Y + CH + 0.03, -8.5);
+    for (const [x0, x1] of [[KITCHEN.x0, KITCHEN.x1], [WASH.x0, WASH.x1]]) {
+      box(x1 - x0, CH, 1.2, counterMat, (x0 + x1) / 2, FLOOR_Y + CH / 2, COUNTER_Z);
+      box(x1 - x0 + 0.05, 0.06, 1.25, steel, (x0 + x1) / 2, FLOOR_Y + CH + 0.03, COUNTER_Z);
     }
-    // キッチンの奥: コンロと、料理を温める明かり
-    for (const z of [KITCHEN.chefs[0].z, KITCHEN.chefs[1].z]) {
-      box(0.8, CH, 2.4, steel, -19.6, FLOOR_Y + CH / 2, z);
-      for (const dz of [-0.5, 0.5]) cyl(0.22, 0.22, 0.04, std(0x222222), -19.6, FLOOR_Y + CH + 0.02, z + dz, 20);
+    box(0.3, 4.6, 6.2, std(0xd9ccb0), -3, FLOOR_Y + 2.3, -10.9); // キッチンと洗い場の仕切り
+    // キッチンの奥: コンロ(奥の壁ぎわ)と、料理を温める明かり
+    for (const c of KITCHEN.chefs) {
+      box(2.6, CH, 0.9, steel, c.x, FLOOR_Y + CH / 2, -13.2);
+      for (const dx of [-0.6, 0.6]) cyl(0.25, 0.25, 0.04, std(0x222222), c.x + dx, FLOOR_Y + CH + 0.02, -13.2, 20);
     }
-    box(0.9, 0.12, 8.6, new THREE.MeshBasicMaterial({ color: 0xffcf70 }), KITCHEN.counterX, COUNTER_TOP + 1.7, -8.5);
-    // 洗い場: シンク
-    box(1.0, 0.08, 3.4, std(0x5aa9d6, { roughness: 0.3 }), WASH.counterX, COUNTER_TOP + 0.04, WASH.sinkZ);
+    box(9.5, 0.12, 0.9, new THREE.MeshBasicMaterial({ color: 0xffcf70 }), (KITCHEN.x0 + KITCHEN.x1) / 2, COUNTER_TOP + 1.7, COUNTER_Z);
+    // 洗い場: シンク(カウンターの上)と、奥の洗い台
+    box(2.2, 0.08, 0.9, std(0x5aa9d6, { roughness: 0.3 }), WASH.sinkX, COUNTER_TOP + 0.04, COUNTER_Z);
+    box(3.4, CH, 0.9, steel, WASH.lady.x + 1.5, FLOOR_Y + CH / 2, -13.2);
+
+    // 手前の入口・レジ・待合の椅子・植木・窓
+    box(3.4, 4.6, 0.3, std(0x8a5a2b), 0, FLOOR_Y + 2.3, ROOM.z1 - 0.2);
+    box(2.8, 3.9, 0.32, std(0xbfe0f0, { roughness: 0.2 }), 0, FLOOR_Y + 2.1, ROOM.z1 - 0.2);
+    box(5, CH, 1.3, counterMat, 12.5, FLOOR_Y + CH / 2, 11.2); box(5.05, 0.06, 1.35, steel, 12.5, FLOOR_Y + CH + 0.03, 11.2);
+    box(0.9, 0.5, 0.6, std(0x333a44), 13.5, COUNTER_TOP + 0.3, 11.2);
+    box(4, 0.5, 1.0, std(0x6e2f22), -12, FLOOR_Y + 0.25, 12.8); box(4, 0.9, 0.2, std(0x6e2f22), -12, FLOOR_Y + 0.85, 13.4);
+    for (const px of [-15.5, 15.5, -18, 18]) { cyl(0.45, 0.35, 0.8, std(0x9a6a44), px, FLOOR_Y + 0.4, 12.6, 16); const f = new THREE.Mesh(new THREE.SphereGeometry(0.8, 14, 12), std(0x3f8a45)); f.position.set(px, FLOOR_Y + 1.5, 12.6); add(f); }
+    for (const z of [1, 8]) for (const sx of [-1, 1]) box(0.1, 2.4, 5, new THREE.MeshBasicMaterial({ color: 0xcfe8f5 }), sx * (ROOM.x1 - 0.1), FLOOR_Y + 3.0, z);
 
     // カウンターに出る料理(出来上がり)
-    this.slots = KITCHEN.slotsZ.slice(0, SLOTS).map((z) => {
-      const g = new THREE.Group(); g.position.set(KITCHEN.counterX, COUNTER_TOP + 0.06, z);
+    this.slots = KITCHEN.slotsX.slice(0, SLOTS).map((x) => {
+      const g = new THREE.Group(); g.position.set(x, COUNTER_TOP + 0.06, COUNTER_Z);
       const meal = makeItemMesh({ kind: 'meal' }), cup = makeItemMesh({ kind: 'cupWater' });
       meal.scale.setScalar(1.6); cup.scale.setScalar(1.8); g.add(meal, cup); meal.visible = cup.visible = false; root.add(g);
       return { meal, cup };
     });
     // 洗い場: 洗う前の皿の山(シンク)と、洗い済みの皿(カウンター)
     this.sinkPlates = [];
-    for (let i = 0; i < 6; i++) { const p = makeItemMesh({ kind: 'plates', n: 1, dirty: true }); p.scale.setScalar(1.5); p.position.set(WASH.counterX + (i % 2 ? 0.2 : -0.2), COUNTER_TOP + 0.1 + Math.floor(i / 2) * 0.07, WASH.sinkZ - 0.6 + (i % 2) * 0.1); root.add(p); p.visible = false; this.sinkPlates.push(p); }
-    this.cleanSpots = WASH.cleanZ.map((z) => {
-      const g = new THREE.Group(); g.position.set(WASH.counterX, COUNTER_TOP + 0.06, z); root.add(g);
+    for (let i = 0; i < 10; i++) { const p = makeItemMesh({ kind: 'plates', n: 1, dirty: true }); p.scale.setScalar(1.5); p.position.set(WASH.sinkX + (i % 2 ? 0.45 : -0.45), COUNTER_TOP + 0.1 + Math.floor(i / 2) * 0.07, COUNTER_Z + (i % 2) * 0.05); root.add(p); p.visible = false; this.sinkPlates.push(p); }
+    this.cleanSpots = WASH.cleanX.map((x) => {
+      const g = new THREE.Group(); g.position.set(x, COUNTER_TOP + 0.06, COUNTER_Z); root.add(g);
       const ps = [0, 1].map((k) => { const p = makeItemMesh({ kind: 'plates', n: 1 }); p.scale.setScalar(1.5); p.position.y = k * 0.07; g.add(p); p.visible = false; return p; });
       return ps;
     });
@@ -117,10 +130,12 @@ export class RestaurantView {
     const apronWhite = 0xf2f2f2;
     this.chefs = KITCHEN.chefs.map((c, i) => {
       const p = makePerson({ shirt: apronWhite, skin: SKINS[i], hair: HAIRS[i], hat: 'chef', apron: true });
-      p.position.set(c.x, FLOOR_Y, c.z); p.rotation.y = Math.PI / 2; root.add(p); return p;
+      p.position.set(c.x, FLOOR_Y, c.z); p.rotation.y = 0; root.add(p); return p;
     });
     this.washer = makePerson({ shirt: 0xc86a8a, skin: SKINS[1], hair: 0x7a7a82, apron: true, bun: true, scarf: 0x6a5ab0 });
-    this.washer.position.set(WASH.lady.x, FLOOR_Y, WASH.lady.z); this.washer.rotation.y = -Math.PI / 2; root.add(this.washer);
+    this.washer.position.set(WASH.lady.x, FLOOR_Y, WASH.lady.z); this.washer.rotation.y = 0; root.add(this.washer);
+    // 待合の椅子に座るお客さん
+    for (const x of [-12.9, -11.1]) { const w = makePerson({ shirt: SHIRTS[Math.floor(x * 3 + 40) % SHIRTS.length], skin: SKINS[Math.abs(Math.round(x)) % SKINS.length], hair: HAIRS[Math.abs(Math.round(x)) % HAIRS.length], seated: true }); w.position.set(x, FLOOR_Y + 0.5, 12.8); w.rotation.y = Math.PI; root.add(w); }
 
     // ボックス席: テーブルを2つの長椅子ではさむ。お客さんと、テーブルの上の皿
     const topMat = std(0xb98552), legMat = std(0x6f4a2a), benchMat = std(0x8a3b2a), backMat = std(0x6e2f22);
@@ -151,7 +166,7 @@ export class RestaurantView {
       const ty = topY - FLOOR_Y;
       const eatMeal = makeItemMesh({ kind: 'meal' }), eatCup = makeItemMesh({ kind: 'cupWater' });
       eatMeal.scale.setScalar(1.7); eatCup.scale.setScalar(1.8); eatMeal.position.set(0.0, ty, -0.3); eatCup.position.set(0.0, ty, -0.3); eatMeal.visible = eatCup.visible = false; g.add(eatMeal, eatCup);
-      const dirtyP = [[-0.35, -0.9], [0.35, -0.9], [-0.35, 0.9], [0.35, 0.9]].map(([x, z]) => { const p = makeItemMesh({ kind: 'plates', n: 1, dirty: true }); p.scale.setScalar(1.7); p.position.set(x, ty, z); p.visible = false; g.add(p); return p; });
+      const dirtyP = [0, 1].flatMap((lv) => [[-0.35, -0.9], [0.35, -0.9], [-0.35, 0.9], [0.35, 0.9]].map(([x, z]) => { const p = makeItemMesh({ kind: 'plates', n: 1, dirty: true }); p.scale.setScalar(1.7); p.position.set(x, ty + lv * 0.07, z); p.visible = false; g.add(p); return p; }));
       const dirtyC = [[0.0, 0.9], [0.0, -0.95]].map(([x, z]) => { const c = makeItemMesh({ kind: 'cupEmpty' }); c.scale.setScalar(1.8); c.position.set(x, ty, z); c.visible = false; g.add(c); return c; });
       // 注文を待っているしるし(テーブルの上のベル。点滅する)
       const bellMat = new THREE.MeshBasicMaterial({ color: 0xff9a1e });
@@ -169,7 +184,7 @@ export class RestaurantView {
       p.userData.armL.rotation.x = cooking ? -0.9 + Math.sin(t * 6 + i) * 0.25 : -0.1;
       p.position.y = FLOOR_Y + (cooking ? Math.abs(Math.sin(t * 8 + i * 2)) * 0.04 : 0);
     });
-    const washing = rest.wash.queue > 0 && rest.wash.clean < 8;
+    const washing = rest.wash.queue > 0 && rest.wash.clean < CLEAN_MAX;
     this.washer.userData.armR.rotation.x = washing ? -0.9 + Math.sin(t * 9) * 0.35 : -0.1;
     this.washer.userData.armL.rotation.x = washing ? -0.8 + Math.sin(t * 9 + 1.5) * 0.3 : -0.1;
     this.sinkPlates.forEach((p, i) => { p.visible = i < rest.wash.queue; });

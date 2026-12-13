@@ -4,35 +4,45 @@
 export const FLOOR_Y = -1.6;
 export const ROOM = { x0: -20, x1: 20, z0: -14, z1: 14 };
 
+// 間取り(上から見て、奥 = z が小さい側)
+//   奥の壁ぎわ: キッチン(左)と洗い場(右)が、1本のカウンターに並ぶ
+//   カウンターの前の通路 → ボックス席(2列、まん中の通路ではさむ) → 入口(手前)
 // 通路の交点
 export const NODES = {
-  K: [-15.6, -6], KA: [-15.6, -1], CL: [-3, -1], CR: [3, -1], WA: [15.6, -1], W: [15.6, -6],
-  a1: [-6, 5.5], a2: [-3, 5.5], a3: [0, 5.5], a4: [3, 5.5], a5: [6, 5.5],
+  K: [-8, -5.4], CL: [-3, -5.4], W: [0.5, -5.4], CR: [3, -5.4],
+  a1: [-6, 2], a2: [-3, 2], a3: [0, 2], a4: [3, 2], a5: [6, 2],
 };
-const EDGES = [['K', 'KA'], ['KA', 'CL'], ['CL', 'CR'], ['CR', 'WA'], ['WA', 'W'], ['CL', 'a2'], ['CR', 'a4'],
+const EDGES = [['K', 'CL'], ['CL', 'W'], ['W', 'CR'], ['CL', 'a2'], ['CR', 'a4'],
   ['a1', 'a2'], ['a2', 'a3'], ['a3', 'a4'], ['a4', 'a5']];
 
-// キッチン(左)と洗い場(右)。カウンターの向こう側に、シェフと洗い場の人が立つ
-export const KITCHEN = { counterX: -17.6, slotsZ: [-11.4, -10.2, -9, -7.8, -6.6, -5.4], chefs: [{ x: -18.7, z: -9.6 }, { x: -18.7, z: -6.2 }] };
-export const WASH = { counterX: 17.6, lady: { x: 18.7, z: -9.0 }, sinkZ: -10.2, cleanZ: [-7.2, -6.2, -5.2, -4.2] };
+// ボックス席6つ。奥の列(1〜3)は手前の通路から奥を向き、手前の列(4〜6)は奥を向いて立つ
+export const TABLES = [
+  { id: 1, x: -6, z: -0.3, stop: 'a1', face: [0, -1] },
+  { id: 2, x: 0, z: -0.3, stop: 'a3', face: [0, -1] },
+  { id: 3, x: 6, z: -0.3, stop: 'a5', face: [0, -1] },
+  { id: 4, x: -6, z: 4.3, stop: 'a1', face: [0, 1] },
+  { id: 5, x: 0, z: 4.3, stop: 'a3', face: [0, 1] },
+  { id: 6, x: 6, z: 4.3, stop: 'a5', face: [0, 1] },
+];
+
+// カウンターは、奥の壁ぎわに1本(z = -7.4)。向こう側に、シェフと洗い場の人が立つ
+export const COUNTER_Z = -7.4;
+export const KITCHEN = { slotsX: [-10.5, -9.5, -8.5, -7.5, -6.5, -5.5], chefs: [{ x: -9.5, z: -9.6 }, { x: -6.5, z: -9.6 }], x0: -13, x1: -4 };
+export const WASH = { lady: { x: 0.5, z: -9.6 }, sinkX: 0.5, cleanX: [2, 3, 4, 5, 6], x0: -2, x1: 7 };
 export const COUNTER_TOP = FLOOR_Y + 1.3; // カウンターの天板の高さ
 // ボックス席: テーブルを2つの長椅子ではさむ。通路側(手前/奥)が開いている
 export const BOOTH = { tableW: 1.6, tableL: 2.6, benchX: 1.3, backX: 1.85, seatTop: FLOOR_Y + 0.6 };
-
-// テーブル6つ。手前の列(1〜3)は奥を向き、奥の列(4〜6)は手前を向いて立つ
-export const TABLES = [
-  { id: 1, x: -6, z: 3.2, stop: 'a1', face: [0, -1] },
-  { id: 2, x: 0, z: 3.2, stop: 'a3', face: [0, -1] },
-  { id: 3, x: 6, z: 3.2, stop: 'a5', face: [0, -1] },
-  { id: 4, x: -6, z: 7.8, stop: 'a1', face: [0, 1] },
-  { id: 5, x: 0, z: 7.8, stop: 'a3', face: [0, 1] },
-  { id: 6, x: 6, z: 7.8, stop: 'a5', face: [0, 1] },
-];
+// 床の色分けと、地図で使う場所
+export const ZONES = {
+  kitchen: { x0: -19, x1: -3, z0: -14, z1: -8 },
+  wash: { x0: -3, x1: 9, z0: -14, z1: -8 },
+  hall: { x0: -10.5, x1: 10.5, z0: -3.4, z1: 7.2 },
+};
 
 // 立ち止まる場所
 export const STOPS = {
-  K: { name: 'K', label: 'キッチン', node: 'K', face: [-1, 0] },
-  W: { name: 'W', label: '洗い場', node: 'W', face: [1, 0] },
+  K: { name: 'K', label: 'キッチン', node: 'K', face: [0, -1] },
+  W: { name: 'W', label: '洗い場', node: 'W', face: [0, -1] },
 };
 for (const t of TABLES) STOPS['t' + t.id] = { name: 't' + t.id, label: `テーブル${t.id}`, node: t.stop, face: t.face, table: t.id };
 
