@@ -11,9 +11,13 @@ export const ROOM = { x0: -20, x1: 20, z0: -14, z1: 14 };
 export const NODES = {
   K: [-8, -5.4], CL: [-3, -5.4], W: [0.5, -5.4], CR: [3, -5.4],
   a1: [-6, 2], a2: [-3, 2], a3: [0, 2], a4: [3, 2], a5: [6, 2],
+  b2: [-3, 7.2], SB: [-5.5, 9.6], // 手前の通路と、サラダバーの前
 };
 const EDGES = [['K', 'CL'], ['CL', 'W'], ['W', 'CR'], ['CL', 'a2'], ['CR', 'a4'],
-  ['a1', 'a2'], ['a2', 'a3'], ['a3', 'a4'], ['a4', 'a5']];
+  ['a1', 'a2'], ['a2', 'a3'], ['a3', 'a4'], ['a4', 'a5'], ['a2', 'b2'], ['b2', 'SB']];
+
+// サラダバーは入口の近く(左手前)。カウンターに向かって、手前(+z)を向いて立つ
+export const SALAD = { x: -5.5, z: 11.4, w: 4.4, d: 1.2 };
 
 // ボックス席6つ。奥の列(1〜3)は手前の通路から奥を向き、手前の列(4〜6)は奥を向いて立つ
 export const TABLES = [
@@ -43,7 +47,10 @@ export const ZONES = {
 export const STOPS = {
   K: { name: 'K', label: 'キッチン', node: 'K', face: [0, -1] },
   W: { name: 'W', label: '洗い場', node: 'W', face: [0, -1] },
+  S: { name: 'S', label: 'サラダバー', node: 'SB', face: [0, 1] },
 };
+// 停止点が、どの場所(キッチン K / ホール H / 洗い場 W)か
+export const placeOf = (stop) => (stop === 'K' ? 'K' : stop === 'W' ? 'W' : 'H');
 for (const t of TABLES) STOPS['t' + t.id] = { name: 't' + t.id, label: `テーブル${t.id}`, node: t.stop, face: t.face, table: t.id };
 
 // ---- 最短の道 ----
@@ -73,8 +80,8 @@ export function pathLength(names) {
 export const routeBetween = (fromStop, toStop) => pathPoints(findPath(STOPS[fromStop].node, STOPS[toStop].node));
 
 // テーブルの番号の集まりを、近い順に回る並びにする(キッチンから出発)
-export function orderStops(tableIds, from = 'K') {
-  const left = tableIds.map((i) => 't' + i), out = []; let cur = from;
+export function orderStops(ids, from = 'K') { // ids: テーブルの番号、または 'S'(サラダバー)
+  const left = ids.map((i) => (typeof i === 'number' ? 't' + i : i)), out = []; let cur = from;
   while (left.length) {
     let bi = 0, bd = Infinity;
     left.forEach((s, i) => { const d = pathLength(findPath(STOPS[cur].node, STOPS[s].node)); if (d < bd) { bd = d; bi = i; } });

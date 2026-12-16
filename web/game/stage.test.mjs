@@ -12,6 +12,10 @@ const o = orderStops([3, 1, 2]);
 assert.deepEqual(o, ['t1', 't2', 't3']);
 assert.deepEqual(orderStops([6, 4]), ['t4', 't6']);
 assert.equal(TABLES.length, 6);
+// サラダバー
+assert.deepEqual(findPath('a2', 'SB'), ['a2', 'b2', 'SB']);
+assert.deepEqual(orderStops([1, 'S']), ['t1', 'S']);
+assert.equal(orderStops([2, 'S'], 'K').at(-1), 'S');
 
 // 向き
 assert.ok(Math.abs(angDiff(yawOf(-1, 0), Math.PI / 2)) < 1e-9);

@@ -11,11 +11,13 @@ export const DANGER_SEC = 2;  // 危険域に耐えられる時間(秒)
 export const WEIGHT_RAMP = 1.5; // 物が載ってから、重さが加わりきるまでの時間(秒)
 
 // 重さ(仮置き)。放置すると、中央値で15秒ほどでゲームオーバーになる重さにした
-export const MASS = { plate: 3, meal: 3.6, cupEmpty: 0.8, cupWater: 1.8 };
+export const MASS = { plate: 3, meal: 3.6, cupEmpty: 0.8, cupWater: 1.8, salad: 0.6, cook: 2.2 };
 
 export function itemMass(item) {
   if (item.kind === 'plates') return MASS.plate * item.n;
   if (item.kind === 'meal') return MASS.meal;
+  if (item.kind === 'salad') return MASS.salad * item.n;
+  if (item.kind === 'cook') return MASS.cook * (item.n || 1);
   return item.kind === 'cupWater' ? MASS.cupWater : MASS.cupEmpty;
 }
 

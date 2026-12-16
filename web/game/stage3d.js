@@ -1,8 +1,8 @@
 // 店内の 3D(床、壁、キッチン、洗い場、ボックス席、人)と、店の状態(Restaurant)に合わせた見た目の更新
 import * as THREE from './lib/three.module.js';
-import { ROOM, TABLES, FLOOR_Y, KITCHEN, WASH, COUNTER_Z, COUNTER_TOP, BOOTH, ZONES } from './stage.js';
-import { makeItemMesh } from './props.js';
-import { SLOTS, CLEAN_MAX } from './restaurant.js';
+import { ROOM, TABLES, FLOOR_Y, KITCHEN, WASH, COUNTER_Z, COUNTER_TOP, BOOTH, ZONES, SALAD } from './stage.js';
+import { makeItemMesh, setPelletHot } from './props.js';
+import { SLOTS, CLEAN_MAX, GUESTS } from './restaurant.js';
 
 const std = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...extra });
 
@@ -75,6 +75,7 @@ export class RestaurantView {
     decal(5, 1.6, 0.5, -3.6, textTexture('洗い場', 512, 160));
     decal(5, 1.6, 0, 9.0, textTexture('ホール', 512, 160));
     decal(4, 2, 0, 12.2, textTexture('入口', 384, 192, { bg: '#b8412e', color: '#ffffff' }));
+    decal(4.4, 1.2, SALAD.x, 8.3, textTexture('サラダバー', 512, 150, { color: '#2f6b2a' }));
 
     // 壁
     const wall = std(0xe9dcc0), base = std(0x8a6a4a);
@@ -126,6 +127,35 @@ export class RestaurantView {
       return ps;
     });
 
+    // サラダバー(入口の近く): カウンター、皿の山、野菜の鉢
+    {
+      const sx = SALAD.x, sz = SALAD.z, topY = FLOOR_Y + 1.1;
+      box(SALAD.w, 1.1, SALAD.d, std(0x5b8a4a), sx, FLOOR_Y + 0.55, sz); box(SALAD.w + 0.06, 0.06, SALAD.d + 0.06, steel, sx, topY + 0.03, sz);
+      box(SALAD.w, 0.9, 0.06, new THREE.MeshStandardMaterial({ color: 0xcfe8f5, transparent: true, opacity: 0.35, roughness: 0.1 }), sx, topY + 0.55, sz - 0.2);
+      const bowlMat = std(0xffffff), foods = [0x5aa845, 0xd6402e, 0xf2c230, 0x8cbf4a, 0xe8741c, 0x9a5ab0];
+      foods.forEach((c, i) => {
+        const bx = sx - SALAD.w / 2 + 0.55 + i * 0.7, bz = sz + 0.22;
+        const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.2, 0.14, 20), bowlMat); bowl.position.set(bx, topY + 0.13, bz); add(bowl);
+        const food = new THREE.Mesh(new THREE.SphereGeometry(0.23, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2), std(c)); food.position.set(bx, topY + 0.19, bz); add(food);
+      });
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.8), new THREE.MeshBasicMaterial({ map: textTexture('サラダバー', 512, 160, { color: '#ffffff', bg: '#3f7d36' }) }));
+      sign.position.set(sx, topY + 1.95, sz - 0.1); sign.rotation.y = 0; add(sign);
+      this.barStacks = [];
+      for (let i = 0; i < 6; i++) {
+        const g = new THREE.Group(); g.position.set(sx - SALAD.w / 2 + 0.55 + i * 0.7, topY + 0.06, sz - 0.3); root.add(g);
+        const ps = []; for (let k = 0; k < 6; k++) { const p = makeItemMesh({ kind: 'salad', n: 1 }); p.scale.setScalar(1.4); p.position.y = k * 0.042; p.visible = false; g.add(p); ps.push(p); }
+        this.barStacks.push(ps);
+      }
+    }
+    // キッチン: 使い終わった調理器具の山(カウンターの端)
+    this.cookDirty = [0, 1, 2, 3, 4, 5].map((i) => { const p = makeItemMesh({ kind: 'cook', dirty: true }); p.scale.setScalar(1.25); p.position.set(-4.8 + (i % 2) * 0.5, COUNTER_TOP + 0.06, COUNTER_Z + (Math.floor(i / 2) - 1) * 0.36); p.visible = false; root.add(p); return p; });
+    // 洗い場: 洗う前の調理器具、洗い終わった調理器具、洗う前のサラダ皿、洗い済みのサラダ皿
+    this.cookQ = [0, 1, 2, 3, 4, 5].map((i) => { const p = makeItemMesh({ kind: 'cook', dirty: true }); p.scale.setScalar(1.1); p.position.set(-1.8 + (i % 2) * 0.38, COUNTER_TOP + 0.06, COUNTER_Z + (Math.floor(i / 2) - 1) * 0.34); p.visible = false; root.add(p); return p; });
+    this.cookClean = [0, 1, 2].map((i) => { const p = makeItemMesh({ kind: 'cook' }); p.scale.setScalar(1.1); p.position.set(-1.0, COUNTER_TOP + 0.06, COUNTER_Z + (i - 1) * 0.34); p.visible = false; root.add(p); return p; });
+    const saladStack = (x, z, dirty) => Array.from({ length: 14 }, (_, k) => { const p = makeItemMesh({ kind: 'salad', n: 1, dirty }); p.scale.setScalar(1.4); p.position.set(x, COUNTER_TOP + 0.04 + k * 0.042, z); p.visible = false; root.add(p); return p; });
+    this.saladQ = saladStack(0.5, COUNTER_Z, true);
+    this.saladClean = saladStack(6.6, COUNTER_Z, false);
+
     // 人: シェフ2人、洗い場の人
     const apronWhite = 0xf2f2f2;
     this.chefs = KITCHEN.chefs.map((c, i) => {
@@ -156,8 +186,7 @@ export class RestaurantView {
       // お客さん(2〜4人)
       const seats = [];
       for (const sx of [-1, 1]) for (const z of [-0.65, 0.65]) seats.push([sx, z]);
-      let guests = seats.filter(() => Math.random() < 0.65);
-      if (guests.length < 2) guests = seats.slice(0, 2 + Math.floor(Math.random() * 2));
+      const guests = [0, 3, 1, 2].slice(0, GUESTS[t.id] ?? 3).map((i) => seats[i]);
       for (const [sx, z] of guests) {
         const p = makePerson({ shirt: SHIRTS[Math.floor(Math.random() * SHIRTS.length)], skin: SKINS[Math.floor(Math.random() * SKINS.length)], hair: HAIRS[Math.floor(Math.random() * HAIRS.length)], seated: true, bun: Math.random() < 0.15 });
         p.position.set(sx * BOOTH.benchX, seatH, z); p.rotation.y = -sx * Math.PI / 2; g.add(p);
@@ -172,7 +201,10 @@ export class RestaurantView {
       const bellMat = new THREE.MeshBasicMaterial({ color: 0xff9a1e });
       const bell = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), bellMat); bell.position.set(0.5, ty + 0.0, 0.0); bell.visible = false; g.add(bell);
       const sp = bell;
-      this.tables[t.id] = { eatMeal, eatCup, dirtyP, dirtyC, bubble: sp };
+      const spots = [[-0.55, -0.45], [0.55, -0.45], [-0.55, 0.45], [0.55, 0.45]];
+      const saladIn = spots.map(([x, z]) => { const p = makeItemMesh({ kind: 'salad', n: 1 }); p.scale.setScalar(1.6); p.position.set(x, ty, z); p.visible = false; g.add(p); return p; });
+      const saladDirty = spots.map(([x, z]) => { const p = makeItemMesh({ kind: 'salad', n: 1, dirty: true }); p.scale.setScalar(1.6); p.position.set(x, ty, z); p.visible = false; g.add(p); return p; });
+      this.tables[t.id] = { eatMeal, eatCup, dirtyP, dirtyC, saladIn, saladDirty, bubble: sp };
     }
   }
 
@@ -184,17 +216,29 @@ export class RestaurantView {
       p.userData.armL.rotation.x = cooking ? -0.9 + Math.sin(t * 6 + i) * 0.25 : -0.1;
       p.position.y = FLOOR_Y + (cooking ? Math.abs(Math.sin(t * 8 + i * 2)) * 0.04 : 0);
     });
-    const washing = rest.wash.queue > 0 && rest.wash.clean < CLEAN_MAX;
+    const w = rest.wash, washing = !!w.cur;
     this.washer.userData.armR.rotation.x = washing ? -0.9 + Math.sin(t * 9) * 0.35 : -0.1;
     this.washer.userData.armL.rotation.x = washing ? -0.8 + Math.sin(t * 9 + 1.5) * 0.3 : -0.1;
-    this.sinkPlates.forEach((p, i) => { p.visible = i < rest.wash.queue; });
-    this.cleanSpots.forEach((ps, j) => ps.forEach((p, k) => { p.visible = j * 2 + k < rest.wash.clean; }));
+    this.sinkPlates.forEach((p, i) => { p.visible = i < w.queue; });
+    this.cleanSpots.forEach((ps, j) => ps.forEach((p, k) => { p.visible = j * 2 + k < w.clean; }));
+    this.cookDirty.forEach((p, i) => { p.visible = i < rest.cookDirty; });
+    this.cookQ.forEach((p, i) => { p.visible = i < w.qK; });
+    this.cookClean.forEach((p, i) => { p.visible = i < w.cleanK; });
+    this.saladQ.forEach((p, i) => { p.visible = i < w.qS; });
+    this.saladClean.forEach((p, i) => { p.visible = i < w.cleanS; });
+    let left = rest.bar;
+    for (const st of this.barStacks) { const n = Math.min(6, left); left -= n; st.forEach((p, k) => { p.visible = k < n; }); }
     for (const tb of rest.tables) {
       const v = this.tables[tb.id];
       v.eatMeal.visible = tb.phase === 'eat' && tb.eatKind === 'meal'; v.eatCup.visible = tb.phase === 'eat' && tb.eatKind === 'cupWater';
+      if (v.eatMeal.visible) setPelletHot(v.eatMeal, !tb.cold);
       v.dirtyP.forEach((p, i) => { p.visible = i < tb.dirty.p; }); v.dirtyC.forEach((c, i) => { c.visible = i < tb.dirty.c; });
-      v.bubble.visible = tb.phase === 'wait';
-      if (v.bubble.visible) v.bubble.material.color.setHex(Math.sin(t * 6 + tb.id) > 0 ? 0xff9a1e : 0xffe08a);
+      const sIn = ['wait', 'eat', 'swap'].includes(tb.phase) ? tb.inuse : 0;
+      v.saladIn.forEach((p, i) => { p.visible = i < sIn; }); v.saladDirty.forEach((p, i) => { p.visible = i < tb.dirty.s; });
+      // しるし(ベル): 注文待ち = 橙、冷めた = 水色、サラダ皿待ち = 緑
+      const sig = tb.phase === 'wait' ? 0xff9a1e : (tb.phase === 'eat' && tb.cold) || tb.phase === 'swap' ? 0x3fc4e8 : tb.phase === 'salad' ? 0x6ad04a : null;
+      v.bubble.visible = sig !== null;
+      if (sig !== null) v.bubble.material.color.setHex(Math.sin(t * 6 + tb.id) > 0 ? sig : 0xffffff);
     }
   }
 }

@@ -1,84 +1,158 @@
 // 店の中の出来事(画面に依存しない部分)
-// 客が注文 → シェフが作る → カウンターに出来上がり → ウェイターが運ぶ → 客が食べる → 空き皿が残る
-// → ウェイターが洗い場へ → 洗い場の人が洗う → 洗った皿をキッチンへ → シェフが皿を使う
+// 客がサラダを取る → 注文 → シェフが作る(調理器具を使う) → カウンターに出来上がり → ウェイターが運ぶ
+// → 客が食べる(鉄板のペレットが冷めたら、キッチンで交換) → 空き皿・サラダ皿が残る → 洗い場へ
+// → 洗い場の人が洗う(鉄板・サラダ皿・調理器具) → 鉄板と調理器具はキッチンへ、サラダ皿はサラダバーへ
 
 export const SLOTS = 6; // カウンターに並べられる料理の数
 export const T = {
-  think: [3, 7],       // 食べ終わってから次の注文までの時間(秒)
-  cookMeal: [4, 7],    // 料理を作る時間
-  cookDrink: [2, 4],   // 飲み物を用意する時間
-  eat: [10, 16],       // 食べている時間
-  wash: 2.5,           // 皿を1枚洗う時間
+  think: [3, 7],        // 食べ終わってから次の来店(サラダを取る)までの時間(秒)
+  cookMeal: [4, 7],     // 料理を作る時間
+  cookDrink: [2, 4],    // 飲み物を用意する時間
+  eat: [10, 16],        // 食べている時間(冷めている間は進まない)
+  heat: [14, 24],       // ペレットが熱いままの時間(これを過ぎると冷める)
+  coldPatience: 30,     // 冷めたまま待てる時間。これを過ぎると、冷めた料理を食べさせたことになる
+  swap: [3, 5],         // キッチンでペレットを交換する時間
+  wash: { p: 2.0, s: 0.35, k: 1.2 }, // 洗う時間(鉄板1枚、サラダ皿1枚、調理器具1つ)
 };
-export const CLEAN_MAX = 10; // 洗い場に置いておける洗い済みの皿
+export const CLEAN_MAX = 12;      // 洗い場に置いておける洗い済みの鉄板
+export const COOK_CLEAN_MAX = 6;  // 洗い済みの調理器具
+export const SALAD_CLEAN_MAX = 44;
+export const BAR_MAX = 48;        // サラダバーに置ける皿
+export const COOK_TOTAL = 10;      // 調理器具の数(全部で)
+export const BAR_TOTAL = 44;      // サラダ皿の数(全部で)
+export const IRON_TOTAL = 12;     // 鉄板の数(全部で)
+// 各テーブルの人数(サラダ皿はこの数だけ必要)
+export const GUESTS = { 1: 3, 2: 2, 3: 4, 4: 3, 5: 2, 6: 4 };
 const rnd = (rng, [a, b]) => a + rng() * (b - a);
 
 export class Restaurant {
   constructor(tableIds, rng = Math.random, opts = {}) {
     this.rng = rng; this.t = 0; this.nextId = 1;
-    this.tables = tableIds.map((id) => ({ id, phase: 'think', timer: rnd(rng, [2, 12]), dirty: { p: 0, c: 0 }, order: null, eatKind: null }));
+    this.tables = tableIds.map((id) => ({
+      id, phase: 'think', timer: rnd(rng, [2, 12]), dirty: { p: 0, c: 0, s: 0 }, order: null, eatKind: null,
+      size: GUESTS[id] ?? 3, inuse: 0, cold: false, heatLeft: 0, coldWait: 0, penalized: false,
+    }));
     this.queue = [];                                              // 作るのを待っている注文
     this.chefs = [{ order: null, left: 0 }, { order: null, left: 0 }];
     this.counter = Array(SLOTS).fill(null);                       // 出来上がった注文
-    this.wash = { queue: 0, left: 0, clean: 0 };
-    this.stock = opts.stock ?? 10;                                 // キッチンにある、きれいな皿
+    this.swaps = [];                                              // キッチンでペレットを交換している鉄板
+    this.wash = { queue: 0, qS: 0, qK: 0, left: 0, cur: null, clean: 0, cleanS: 0, cleanK: 0 };
+    this.stock = opts.stock ?? IRON_TOTAL;                         // キッチンにある、きれいな鉄板
+    this.cookClean = COOK_TOTAL; this.cookDirty = 0;               // キッチンの調理器具
+    this.bar = BAR_TOTAL;                                          // サラダバーの皿
+    this.colds = 0;                                                // 冷めた料理を食べさせた回数
   }
 
-  // 始まったときの状態: 出来上がった料理が2つ、汚れた皿のあるテーブル2つ、洗い済みの皿が2枚
+  // 始まったときの状態: 出来上がった料理が2つ、汚れた鉄板のあるテーブル2つ、洗い済みの鉄板が2枚
   seed() {
     const ids = this.tables.map((t) => t.id).sort(() => this.rng() - 0.5);
     for (const id of ids.slice(0, 2)) {
       const tb = this.byId(id), o = { id: this.nextId++, table: id, kind: 'meal', state: 'ready', at: 0, readyAt: 0 };
-      tb.phase = 'wait'; tb.order = o; this.counter[this.counter.indexOf(null)] = o; this.stock--;
+      tb.phase = 'wait'; tb.order = o; tb.inuse = tb.size; this.bar -= tb.size;
+      this.counter[this.counter.indexOf(null)] = o; this.stock--; this.cookClean--; this.cookDirty++;
     }
-    for (const id of ids.slice(2, 4)) { const tb = this.byId(id); tb.dirty.p = 1; this.stock--; }
+    for (const id of ids.slice(2, 4)) { const tb = this.byId(id); tb.dirty.p = 1; tb.dirty.s = tb.size; this.bar -= tb.size; this.stock--; }
     this.wash.clean = 2; this.stock -= 2;
   }
 
   byId(id) { return this.tables.find((t) => t.id === id); }
   readyCount() { return this.counter.filter(Boolean).length; }
   cookingCount() { return this.chefs.filter((c) => c.order).length + this.queue.length; }
-  dirtyTables() { return this.tables.filter((t) => t.dirty.p + t.dirty.c > 0).sort((a, b) => b.dirty.p + b.dirty.c - (a.dirty.p + a.dirty.c)).map((t) => t.id); }
-  platesTotal() { // 数えて、皿が増えたり減ったりしないことを確かめるため
+  dirtyOf(t) { return t.dirty.p + t.dirty.c + t.dirty.s; }
+  dirtyTables() { return this.tables.filter((t) => this.dirtyOf(t) > 0).sort((a, b) => this.dirtyOf(b) - this.dirtyOf(a)).map((t) => t.id); }
+  coldTables() { return this.tables.filter((t) => t.phase === 'eat' && t.cold).map((t) => t.id); }
+  saladWaiting() { return this.tables.filter((t) => t.phase === 'salad').length; }
+
+  // 数えて、物が増えたり減ったりしないことを確かめるため(ウェイターが運んでいる分は含まない)
+  ironTotal() {
     let n = this.stock + this.wash.clean + this.wash.queue;
-    for (const t of this.tables) n += t.dirty.p;
+    for (const t of this.tables) { n += t.dirty.p; if (t.eatKind === 'meal' && (t.phase === 'eat' || t.phase === 'swap')) n++; }
     for (const c of this.chefs) if (c.order && c.order.kind === 'meal') n++;
-    for (const o of this.counter) if (o && o.kind === 'meal') n++;
-    for (const t of this.tables) if (t.eatKind === 'meal') n++;
+    for (const o of this.counter) if (o && o.kind === 'meal' && !o.swap) n++;
+    return n;
+  }
+  platesTotal() { return this.ironTotal(); }
+  cookTotal() {
+    let n = this.cookClean + this.cookDirty + this.wash.qK + this.wash.cleanK;
+    for (const c of this.chefs) if (c.order && c.order.kind === 'meal') n++;
+    return n;
+  }
+  saladTotal() {
+    let n = this.bar + this.wash.qS + this.wash.cleanS;
+    for (const t of this.tables) n += t.dirty.s + t.inuse;
     return n;
   }
 
   update(dt) {
     this.t += dt;
     for (const tb of this.tables) {
-      tb.timer -= dt;
-      if (tb.phase === 'think' && tb.timer <= 0) {
+      if (tb.phase === 'think') {
+        tb.timer -= dt;
+        if (tb.timer <= 0) tb.phase = 'salad';
+      }
+      if (tb.phase === 'salad' && this.bar >= tb.size) { // サラダを取って、注文する
+        this.bar -= tb.size; tb.inuse = tb.size;
         const o = { id: this.nextId++, table: tb.id, kind: this.rng() < 0.7 ? 'meal' : 'cupWater', state: 'queued', at: this.t };
         tb.order = o; tb.phase = 'wait'; this.queue.push(o);
-      } else if (tb.phase === 'eat' && tb.timer <= 0) {
-        if (tb.eatKind === 'meal') tb.dirty.p++; else tb.dirty.c++;
-        tb.phase = 'think'; tb.timer = rnd(this.rng, T.think); tb.eatKind = null;
+      } else if (tb.phase === 'eat') {
+        const meal = tb.eatKind === 'meal';
+        if (meal && !tb.cold) { tb.heatLeft -= dt; if (tb.heatLeft <= 0) { tb.cold = true; tb.coldWait = 0; } }
+        if (meal && tb.cold) {
+          tb.coldWait += dt;
+          if (tb.coldWait > T.coldPatience) { // 待ちきれず、冷めたまま食べ始める
+            if (!tb.penalized) { tb.penalized = true; this.colds++; }
+            tb.cold = false; tb.heatLeft = Infinity;
+          }
+        } else tb.timer -= dt;
+        if (tb.timer <= 0) {
+          if (meal) tb.dirty.p++; else tb.dirty.c++;
+          tb.dirty.s += tb.inuse; tb.inuse = 0;
+          tb.phase = 'think'; tb.timer = rnd(this.rng, T.think); tb.eatKind = null; tb.cold = false;
+        }
+      } else if (tb.phase === 'swap') {
+        tb.coldWait += dt;
+        if (tb.coldWait > T.coldPatience && !tb.penalized) { tb.penalized = true; this.colds++; }
       }
     }
     for (const ch of this.chefs) {
       if (!ch.order) {
-        const i = this.queue.findIndex((o) => o.kind !== 'meal' || this.stock > 0); // 皿がなければ、料理は作れない
+        const i = this.queue.findIndex((o) => o.kind !== 'meal' || (this.stock > 0 && this.cookClean > 0)); // 鉄板か調理器具がなければ、料理は作れない
         if (i >= 0) {
           const o = this.queue.splice(i, 1)[0];
-          if (o.kind === 'meal') this.stock--;
+          if (o.kind === 'meal') { this.stock--; this.cookClean--; }
           o.state = 'cooking'; ch.order = o; ch.left = rnd(this.rng, o.kind === 'meal' ? T.cookMeal : T.cookDrink);
         }
       } else if (ch.left > 0) ch.left -= dt;
       if (ch.order && ch.left <= 0) { // カウンターが空いたら、出す
         const free = this.counter.indexOf(null);
-        if (free >= 0) { ch.order.state = 'ready'; ch.order.readyAt = this.t; this.counter[free] = ch.order; ch.order = null; }
+        if (free >= 0) {
+          ch.order.state = 'ready'; ch.order.readyAt = this.t; this.counter[free] = ch.order;
+          if (ch.order.kind === 'meal') this.cookDirty++;
+          ch.order = null;
+        }
       }
     }
+    // ペレットの交換(鉄板をキッチンで受け取ってから、少しして、カウンターに戻る)
+    for (const s of this.swaps) s.left -= dt;
+    while (this.swaps.length && this.swaps[0].left <= 0) {
+      const free = this.counter.indexOf(null); if (free < 0) break;
+      const s = this.swaps.shift();
+      this.counter[free] = { id: this.nextId++, table: s.table, kind: 'meal', swap: true, state: 'ready', at: this.t, readyAt: this.t };
+    }
+    // 洗い場: 鉄板 → 調理器具 → サラダ皿 の順に、1つずつ洗う
     const w = this.wash;
-    if (w.queue > 0 && w.clean < CLEAN_MAX) {
-      if (w.left <= 0) w.left = T.wash;
+    if (!w.cur) {
+      if (w.queue > 0 && w.clean < CLEAN_MAX) w.cur = 'p';
+      else if (w.qK > 0 && w.cleanK < COOK_CLEAN_MAX) w.cur = 'k';
+      else if (w.qS > 0 && w.cleanS < SALAD_CLEAN_MAX) w.cur = 's';
+      if (w.cur) w.left = T.wash[w.cur];
+    }
+    if (w.cur) {
       w.left -= dt;
-      if (w.left <= 0) { w.queue--; w.clean++; w.left = 0; }
+      if (w.left <= 0) {
+        if (w.cur === 'p') { w.queue--; w.clean++; } else if (w.cur === 'k') { w.qK--; w.cleanK++; } else { w.qS--; w.cleanS++; }
+        w.cur = null; w.left = 0;
+      }
     }
   }
 
@@ -89,11 +163,30 @@ export class Restaurant {
   }
   putBack(o) { const i = this.counter.indexOf(null); if (i >= 0) { o.state = 'ready'; this.counter[i] = o; } }
   serve(tid) {
-    const tb = this.byId(tid); if (!tb.order) return;
+    const tb = this.byId(tid);
+    if (tb.phase === 'swap') { tb.phase = 'eat'; tb.cold = false; tb.heatLeft = rnd(this.rng, T.heat); return; } // 交換した鉄板を戻す
+    if (!tb.order) return;
     tb.eatKind = tb.order.kind; tb.order = null; tb.phase = 'eat'; tb.timer = rnd(this.rng, T.eat);
+    if (tb.eatKind === 'meal') { tb.cold = false; tb.heatLeft = rnd(this.rng, T.heat); tb.coldWait = 0; tb.penalized = false; }
   }
-  takeDirty(tid, p, c) { const tb = this.byId(tid); tb.dirty.p = Math.max(0, tb.dirty.p - p); tb.dirty.c = Math.max(0, tb.dirty.c - c); }
-  dropDirty(p) { this.wash.queue += p; } // コップは洗い場で片づける(キッチンには戻さない)
+  takeDirty(tid, p, c, s = 0) {
+    const tb = this.byId(tid);
+    tb.dirty.p = Math.max(0, tb.dirty.p - p); tb.dirty.c = Math.max(0, tb.dirty.c - c); tb.dirty.s = Math.max(0, tb.dirty.s - s);
+  }
+  takeCold(tid) { // 冷めた鉄板をテーブルから下げる
+    const tb = this.byId(tid);
+    if (tb.phase === 'eat' && tb.cold) { tb.phase = 'swap'; return true; }
+    return false;
+  }
+  dropCold(tid) { this.swaps.push({ table: tid, left: rnd(this.rng, T.swap) }); } // キッチンで受け取る
+  dropDirty(p) { this.wash.queue += p; }  // コップは洗い場で片づける(キッチンには戻さない)
+  dropDirtyS(n) { this.wash.qS += n; }
+  dropCook(n) { this.wash.qK += n; }
   takeClean(n) { const m = Math.min(n, this.wash.clean); this.wash.clean -= m; return m; }
+  takeCleanK(n) { const m = Math.min(n, this.wash.cleanK); this.wash.cleanK -= m; return m; }
+  takeCleanS(n) { const m = Math.min(n, this.wash.cleanS); this.wash.cleanS -= m; return m; }
+  takeDirtyCook(n) { const m = Math.min(n, this.cookDirty); this.cookDirty -= m; return m; }
   restock(n) { this.stock += n; }
+  restockCook(n) { this.cookClean += n; }
+  refillBar(n) { this.bar += n; }
 }
