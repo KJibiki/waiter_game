@@ -112,12 +112,12 @@ const COOK_TAKE = 6;     // 調理器具を1回に運ぶ数の上限
 const COOK_STACK = 3;    // 調理器具は、入れ子にして3つまで重ねられる
 const MAX_STACK = 5;     // 鉄板・サラダ皿を重ねる枚数の上限
 const ITEM_GAP = 0.6;    // 物が1つずつ載る間隔(秒)
-const AUTO_SEC = 1.8;    // 行き先を選ばなかったとき、自動で決まるまでの時間(秒)
+const AUTO_SEC = 3.0;    // 行き先を選ばなかったとき、自動で決まるまでの時間(秒)
 const COLD_LIMIT = 5;    // 冷めた料理を食べさせてよい回数(これに達するとゲームオーバー)
 const START = STOPS.K;
 const walker = new Walker(NODES.K, yawOf(...START.face));
 const rest = new Restaurant(TABLES.map((t) => t.id));
-const newRun = () => ({ mode: 'turn', at: 'K', to: null, dest: null, legs: [], tasks: [], workT: 0, settleT: 0, step: 'drop', chooseT: 0, pref: null, loading: false, loadWait: 0, msg: '', msgT: 0 });
+const newRun = () => ({ mode: 'turn', at: 'K', to: null, dest: null, legs: [], tasks: [], workT: 0, settleT: 0, step: 'drop', chooseT: 0, pref: 'H', loading: false, loadWait: 0, msg: '', msgT: 0 });
 const run = newRun();
 
 function runReset() {
@@ -568,7 +568,6 @@ function drawRestaurantMap() {
   let label;
   if (run.msg && state.t - run.msgT < 2.5) label = run.msg;
   else if (run.mode === 'walk') label = `${STOPS[run.to].label} へ向かっています${run.legs.length ? `(あと ${run.legs.length} か所)` : ''}`;
-  else if (run.mode === 'work' && run.step === 'choose') label = run.pref ? `次は ${PLACE[run.pref]}` : `次の行き先を選んでください(あと ${Math.max(0, AUTO_SEC - run.chooseT).toFixed(1)} 秒で自動)`;
   else if (run.mode === 'work' && run.step === 'load') label = `${PLACE[run.dest]} へ行く準備中`;
   else label = `${STOPS[run.at].label}で作業中${run.pref ? ` / 次は ${PLACE[run.pref]}` : ''}`;
   if ($('route').textContent !== label) $('route').textContent = label;
@@ -583,6 +582,10 @@ function drawDest() {
     H: `片づけ ${rest.dirtyTables().length}${rest.coldTables().length ? ` / 冷め ${rest.coldTables().length}` : ''}${rest.saladWaiting() ? ` / サラダ待ち ${rest.saladWaiting()}` : ''}`,
     W: `洗済 ${rest.wash.clean + rest.wash.cleanK + rest.wash.cleanS}`,
   };
+  const pr = $('prompt');
+  const txt = choosing ? (run.pref ? `次は ${PLACE[run.pref]}` : `次の行き先を選んでください  あと ${Math.max(0, AUTO_SEC - run.chooseT).toFixed(1)} 秒で自動`) : '';
+  if (pr.textContent !== txt) pr.textContent = txt; pr.style.display = txt ? '' : 'none';
+  $('autofill').style.width = choosing && !run.pref ? `${Math.min(100, (run.chooseT / AUTO_SEC) * 100)}%` : '0%';
   for (const b of document.querySelectorAll('#dest button')) {
     const p = b.dataset.p;
     b.classList.toggle('sel', run.pref === p); b.classList.toggle('here', here === p && run.mode !== 'walk');

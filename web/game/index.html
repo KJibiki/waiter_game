@@ -42,6 +42,9 @@
   #stick { width:130px; height:130px; border-radius:50%; background:radial-gradient(circle,#fff 0,#f1e7cf 100%); border:2px solid #b9a982; position:relative; align-self:center; touch-action:none; margin:6px auto; cursor:grab; }
   #knob { position:absolute; left:50%; top:50%; width:56px; height:56px; margin:-28px 0 0 -28px; border-radius:50%; background:#c8501e; box-shadow:0 3px 8px #0004; pointer-events:none; }
   #dest { position:absolute; left:50%; bottom:12px; transform:translateX(-50%); display:flex; gap:10px; }
+  #prompt { position:absolute; left:50%; bottom:78px; transform:translateX(-50%); background:#c8501e; color:#fff; font-weight:700; font-size:15px; padding:5px 16px; border-radius:16px; white-space:nowrap; pointer-events:none; box-shadow:0 2px 8px #0003; }
+  #autobar { position:absolute; left:50%; bottom:68px; transform:translateX(-50%); width:260px; height:5px; border-radius:3px; background:#0002; pointer-events:none; overflow:hidden; }
+  #autofill { height:100%; width:0; background:#c8501e; }
   #dest button { background:#fffdf6; color:var(--ink); border:2px solid #b9a982; padding:6px 14px; font-size:15px; font-weight:700; line-height:1.25; text-align:center; min-width:120px; }
   #dest button b { display:inline-block; background:#2b2118; color:#fff; border-radius:4px; padding:0 6px; margin-right:6px; }
   #dest button .bdg { display:block; font-size:11px; font-weight:500; color:#6a5a45; min-height:1.2em; }
@@ -59,6 +62,8 @@
     <div id="topinfo"><span id="time">0.0 秒</span><div id="hudbar"><div id="bar2"><div id="barfill2"></div><i class="m13"></i></div><div id="hudtext"><span id="gtext">傾き 0.0°</span><span id="dtext"></span></div></div><span id="served">運んだ数 0</span></div>
     <canvas id="rmap" width="400" height="280"></canvas>
     <div id="route"></div>
+    <div id="prompt" style="display:none"></div>
+    <div id="autobar"><div id="autofill"></div></div>
     <div id="dest"><button data-p="K"><b>K</b>キッチン<span class="bdg"></span></button><button data-p="H"><b>H</b>ホール<span class="bdg"></span></button><button data-p="W"><b>J</b>洗い場<span class="bdg"></span></button></div>
     <div id="center">
       <div id="card">
