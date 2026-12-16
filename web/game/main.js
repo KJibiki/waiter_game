@@ -112,7 +112,7 @@ const COOK_TAKE = 6;     // 調理器具を1回に運ぶ数の上限
 const COOK_STACK = 3;    // 調理器具は、入れ子にして3つまで重ねられる
 const MAX_STACK = 5;     // 鉄板・サラダ皿を重ねる枚数の上限
 const ITEM_GAP = 0.6;    // 物が1つずつ載る間隔(秒)
-const AUTO_SEC = 3.0;    // 行き先を選ばなかったとき、自動で決まるまでの時間(秒)
+const AUTO_SEC = 1.0;    // テスト用の自動決定(window.__autoChoose)で、決まるまでの時間(秒)
 const COLD_LIMIT = 5;    // 冷めた料理を食べさせてよい回数(これに達するとゲームオーバー)
 const START = STOPS.K;
 const walker = new Walker(NODES.K, yawOf(...START.face));
@@ -204,7 +204,7 @@ function chooseTick(dt) {
   run.chooseT += dt;
   let d = run.pref;
   if (d && !feasible(d)) { say(d === 'H' ? 'ホールには、運ぶ物も片づける物もありません' : 'いまいる場所です'); run.pref = null; d = null; }
-  if (!d && run.chooseT >= AUTO_SEC) d = autoPick();
+  if (!d && window.__autoChoose && run.chooseT >= AUTO_SEC) d = autoPick(); // 自動決定は、テスト用だけ(遊ぶときは、選ぶまで時間が止まる)
   if (d) { run.pref = null; startLoad(d); }
 }
 function pickDest(d) { // k / h / j キー、またはボタン
@@ -426,17 +426,16 @@ function frame(now) {
   }
 
   let G = { x: 0, z: 0 }, R = { x: 0, z: 0 };
+  const frozen = state.phase === 'play' && run.mode === 'work' && run.step === 'choose';
   if (state.phase === 'play') {
-    state.t += dt;
-    rest.update(dt);
-    updateRun(dt);
-    updateItems(dt);
+    if (frozen) chooseTick(dt); // 行き先を選ぶ間は、ゲームの時間を止める
+    else { state.t += dt; rest.update(dt); updateRun(dt); updateItems(dt); }
   }
   R = loadAngle(state.items.filter((i) => i.state === 'landed' || i.state === 'leaving'));
   if (window.__autoBalance && state.phase === 'play') setP(R.x, R.z); // テスト用: 荷重を自動で打ち消す
   G = tilt(R, state.P);
   if (state.phase === 'play') {
-    const over = state.judge.step(G, dt);
+    const over = frozen ? false : state.judge.step(G, dt);
     if (over) startFalling(G);
     else if (rest.colds >= COLD_LIMIT) endCold();
   }
@@ -583,9 +582,8 @@ function drawDest() {
     W: `洗済 ${rest.wash.clean + rest.wash.cleanK + rest.wash.cleanS}`,
   };
   const pr = $('prompt');
-  const txt = choosing ? (run.pref ? `次は ${PLACE[run.pref]}` : `次の行き先を選んでください  あと ${Math.max(0, AUTO_SEC - run.chooseT).toFixed(1)} 秒で自動`) : '';
+  const txt = choosing ? '⏸ 時間が止まっています。次の行き先を選んでください(K / H / J)' : '';
   if (pr.textContent !== txt) pr.textContent = txt; pr.style.display = txt ? '' : 'none';
-  $('autofill').style.width = choosing && !run.pref ? `${Math.min(100, (run.chooseT / AUTO_SEC) * 100)}%` : '0%';
   for (const b of document.querySelectorAll('#dest button')) {
     const p = b.dataset.p;
     b.classList.toggle('sel', run.pref === p); b.classList.toggle('here', here === p && run.mode !== 'walk');

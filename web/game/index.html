@@ -43,8 +43,6 @@
   #knob { position:absolute; left:50%; top:50%; width:56px; height:56px; margin:-28px 0 0 -28px; border-radius:50%; background:#c8501e; box-shadow:0 3px 8px #0004; pointer-events:none; }
   #dest { position:absolute; left:50%; bottom:12px; transform:translateX(-50%); display:flex; gap:10px; }
   #prompt { position:absolute; left:50%; bottom:78px; transform:translateX(-50%); background:#c8501e; color:#fff; font-weight:700; font-size:15px; padding:5px 16px; border-radius:16px; white-space:nowrap; pointer-events:none; box-shadow:0 2px 8px #0003; }
-  #autobar { position:absolute; left:50%; bottom:68px; transform:translateX(-50%); width:260px; height:5px; border-radius:3px; background:#0002; pointer-events:none; overflow:hidden; }
-  #autofill { height:100%; width:0; background:#c8501e; }
   #dest button { background:#fffdf6; color:var(--ink); border:2px solid #b9a982; padding:6px 14px; font-size:15px; font-weight:700; line-height:1.25; text-align:center; min-width:120px; }
   #dest button b { display:inline-block; background:#2b2118; color:#fff; border-radius:4px; padding:0 6px; margin-right:6px; }
   #dest button .bdg { display:block; font-size:11px; font-weight:500; color:#6a5a45; min-height:1.2em; }
@@ -63,12 +61,11 @@
     <canvas id="rmap" width="400" height="280"></canvas>
     <div id="route"></div>
     <div id="prompt" style="display:none"></div>
-    <div id="autobar"><div id="autofill"></div></div>
     <div id="dest"><button data-p="K"><b>K</b>キッチン<span class="bdg"></span></button><button data-p="H"><b>H</b>ホール<span class="bdg"></span></button><button data-p="W"><b>J</b>洗い場<span class="bdg"></span></button></div>
     <div id="center">
       <div id="card">
         <h1 id="title">ウェイター・バランスゲーム(試作)</h1>
-        <p id="msg">ウェイターは自動で歩きます。次に行く場所は、キーボードの K(キッチン)・H(ホール)・J(洗い場)、または画面下のボタンで選びます(選ばないと、約2.5秒で自動で決まります)。キッチンで料理(鉄板)と汚れた調理器具を載せ、ホールで料理を渡して汚れた物を下げ、冷めた鉄板をキッチンに運んでペレットを交換し、洗い場で洗い物を下ろして洗った物を載せます。洗ったサラダ皿は、入口の近くのサラダバーへ。右側のスティック(またはキーボードの矢印、ゲームパッド)で「板の傾き」を操作して、お盆を水平に保ってください。<br>お盆の傾きが13°を超えた状態が2秒続くか、一瞬でも20°に達するとゲームオーバーです。</p>
+        <p id="msg">ウェイターは自動で歩きます。次に行く場所は、キーボードの K(キッチン)・H(ホール)・J(洗い場)、または画面下のボタンで選びます(選ぶ画面では、ゲームの時間が止まります)。キッチンで料理(鉄板)と汚れた調理器具を載せ、ホールで料理を渡して汚れた物を下げ、冷めた鉄板をキッチンに運んでペレットを交換し、洗い場で洗い物を下ろして洗った物を載せます。洗ったサラダ皿は、入口の近くのサラダバーへ。右側のスティック(またはキーボードの矢印、ゲームパッド)で「板の傾き」を操作して、お盆を水平に保ってください。<br>お盆の傾きが13°を超えた状態が2秒続くか、一瞬でも20°に達するとゲームオーバーです。</p>
         <button id="start">スタート</button>
       </div>
     </div>
