@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>お盆コントローラーの受信確認</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 24px; max-width: 760px; }
+  button { font-size: 16px; padding: 6px 16px; margin: 2px 4px 2px 0; }
+  table { border-collapse: collapse; margin-top: 16px; }
+  td { padding: 4px 16px 4px 0; font-variant-numeric: tabular-nums; }
+  td:first-child { color: #555; }
+  canvas { border: 1px solid #ccc; margin-top: 12px; display: block; }
+  #log { color: #a00; }
+  .legend span { margin-right: 16px; }
+</style>
+</head>
+<body>
+<h1>お盆コントローラーの受信確認</h1>
+<p>Arduino(TrayController、14バイトのパケット)から角度を受け取って表示する。Chrome で、このページを localhost から開く。</p>
+<button id="connect">接続する</button>
+<button id="disconnect">切断する</button>
+<button id="reset">集計をリセット</button>
+<div style="margin-top:8px">
+  命令:
+  <button data-cmd="1">0x01 ジャイロのずれを取り直す</button>
+  <button data-cmd="2">0x02 加速度だけ</button>
+  <button data-cmd="3">0x03 相補フィルタ</button>
+</div>
+<p id="log"></p>
+<table>
+  <tr><td>状態</td><td id="state">未接続</td></tr>
+  <tr><td>受信回数 / 秒(目安 約33)</td><td id="rate">-</td></tr>
+  <tr><td>欠けたパケット(割合)</td><td id="lost">-</td></tr>
+  <tr><td>最大の受信間隔(ms)</td><td id="gap">-</td></tr>
+  <tr><td>左右 px(右を上げると +)</td><td id="px">-</td></tr>
+  <tr><td>前後 pz(手前を上げると +)</td><td id="pz">-</td></tr>
+  <tr><td>左右の最小 / 最大(直近 約60ms)</td><td id="mmx">-</td></tr>
+  <tr><td>前後の最小 / 最大(直近 約60ms)</td><td id="mmz">-</td></tr>
+  <tr><td>30° 以上の瞬間を検出した回数</td><td id="spikes">0</td></tr>
+  <tr><td>seq</td><td id="seq">-</td></tr>
+</table>
+<p class="legend"><span style="color:#222">━ 最新値</span><span style="color:#e0a">━ 最大</span><span style="color:#0ae">━ 最小</span>(グラフの範囲は ±50°)</p>
+<div>左右 px</div><canvas id="plotX" width="740" height="160"></canvas>
+<div style="margin-top:8px">前後 pz</div><canvas id="plotZ" width="740" height="160"></canvas>
+<script>
+const SERVICE = '19b10010-e8f2-537e-4f6c-d104768a1214';
+const ANGLE   = '19b10011-e8f2-537e-4f6c-d104768a1214';
+const CMD     = '19b10012-e8f2-537e-4f6c-d104768a1214';
+const SPIKE_DEG = 30;
+const N = 300;
+const $ = id => document.getElementById(id);
+
+let device = null, cmdChar = null;
+let lastSeq = null, lastTime = null, maxGap = 0, lost = 0, received = 0, spikes = 0, lastSpike = -1e9;
+let stamps = [], history = [];
+
+function reset() {
+  lastSeq = null; lastTime = null; maxGap = 0; lost = 0; received = 0; spikes = 0; lastSpike = -1e9;
+  stamps = []; history = []; render();
+}
+
+// 14バイト(リトルエンディアン): seq, px, pz, minX, maxX, minZ, maxZ(角度は 0.01° 単位)
+function parsePacket(v) {
+  return {
+    seq: v.getUint16(0, true),
+    x: v.getInt16(2, true) / 100,
+    z: v.getInt16(4, true) / 100,
+    minX: v.getInt16(6, true) / 100,
+    maxX: v.getInt16(8, true) / 100,
+    minZ: v.getInt16(10, true) / 100,
+    maxZ: v.getInt16(12, true) / 100,
+  };
+}
+
+function onPacket(ev) {
+  const now = performance.now();
+  const v = ev.target.value;
+  if (v.byteLength !== 14) { $('log').textContent = `パケットの長さが ${v.byteLength} バイト(14 のはず)`; return; }
+  const p = parsePacket(v);
+  if (lastSeq !== null) {
+    const diff = (p.seq - lastSeq + 65536) % 65536;
+    if (diff > 1 && diff < 1000) lost += diff - 1;
+  }
+  if (lastTime !== null) maxGap = Math.max(maxGap, now - lastTime);
+  received++;
+  const peak = Math.max(Math.abs(p.minX), Math.abs(p.maxX), Math.abs(p.minZ), Math.abs(p.maxZ));
+  if (peak >= SPIKE_DEG) {
+    // 同じ傾きが連続する複数のパケットに現れるので、1秒以上あけて数える
+    if (now - lastSpike > 1000) spikes++;
+    lastSpike = now;
+  }
+  lastSeq = p.seq; lastTime = now;
+  stamps.push(now);
+  while (stamps.length && now - stamps[0] > 1000) stamps.shift();
+  history.push(p);
+  if (history.length > N) history.shift();
+  $('px').textContent = p.x.toFixed(2);
+  $('pz').textContent = p.z.toFixed(2);
+  $('mmx').textContent = `${p.minX.toFixed(2)} / ${p.maxX.toFixed(2)}`;
+  $('mmz').textContent = `${p.minZ.toFixed(2)} / ${p.maxZ.toFixed(2)}`;
+  $('seq').textContent = p.seq;
+}
+
+function plot(id, key, minKey, maxKey) {
+  const cv = $(id), c = cv.getContext('2d'), W = cv.width, H = cv.height, mid = H / 2;
+  c.clearRect(0, 0, W, H);
+  c.strokeStyle = '#ddd'; c.beginPath(); c.moveTo(0, mid); c.lineTo(W, mid); c.stroke();
+  const scale = (H / 2) / 50;
+  const line = (k, color) => {
+    c.strokeStyle = color; c.beginPath();
+    history.forEach((p, i) => { const x = i * W / N, y = mid - p[k] * scale; i ? c.lineTo(x, y) : c.moveTo(x, y); });
+    c.stroke();
+  };
+  line(maxKey, '#e0a'); line(minKey, '#0ae'); line(key, '#222');
+}
+
+function render() {
+  $('rate').textContent = stamps.length || '-';
+  const total = received + lost;
+  $('lost').textContent = total ? `${lost}(${(lost / total * 100).toFixed(2)}%)` : '-';
+  $('gap').textContent = maxGap ? maxGap.toFixed(0) : '-';
+  $('spikes').textContent = spikes;
+  plot('plotX', 'x', 'minX', 'maxX');
+  plot('plotZ', 'z', 'minZ', 'maxZ');
+}
+
+$('reset').onclick = reset;
+$('connect').onclick = async () => {
+  try {
+    $('log').textContent = '';
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ name: 'TrayController' }],
+      optionalServices: [SERVICE],
+    });
+    device.addEventListener('gattserverdisconnected', () => { $('state').textContent = '切断された'; cmdChar = null; });
+    $('state').textContent = '接続中...';
+    const server = await device.gatt.connect();
+    const svc = await server.getPrimaryService(SERVICE);
+    const ch = await svc.getCharacteristic(ANGLE);
+    cmdChar = await svc.getCharacteristic(CMD);
+    ch.addEventListener('characteristicvaluechanged', onPacket);
+    await ch.startNotifications();
+    reset();
+    $('state').textContent = '接続済み';
+  } catch (e) {
+    $('log').textContent = 'エラー: ' + e.message;
+    $('state').textContent = '未接続';
+  }
+};
+$('disconnect').onclick = () => { if (device && device.gatt.connected) device.gatt.disconnect(); };
+document.querySelectorAll('[data-cmd]').forEach(b => {
+  b.onclick = async () => {
+    if (!cmdChar) { $('log').textContent = '先に接続してください'; return; }
+    try {
+      await cmdChar.writeValue(new Uint8Array([Number(b.dataset.cmd)]));
+      $('log').textContent = '';
+    } catch (e) { $('log').textContent = '命令の送信に失敗: ' + e.message; }
+  };
+});
+setInterval(render, 100);
+</script>
+</body>
+</html>

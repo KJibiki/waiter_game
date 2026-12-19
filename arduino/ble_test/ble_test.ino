@@ -10,8 +10,8 @@
 // 模擬の角度: ±10° のゆっくりした揺れ + 10秒ごとに20ms だけ 40° の瞬間的な傾き
 #include <ArduinoBLE.h>
 
-const char* SERVICE_UUID = "19B10000-E8F2-537E-4F6C-D104768A1214";
-const char* CHAR_UUID    = "19B10001-E8F2-537E-4F6C-D104768A1214";
+const char* SERVICE_UUID = "19B10010-E8F2-537E-4F6C-D104768A1214";
+const char* CHAR_UUID    = "19B10011-E8F2-537E-4F6C-D104768A1214";
 
 BLEService trayService(SERVICE_UUID);
 BLECharacteristic angleChar(CHAR_UUID, BLERead | BLENotify, 8);

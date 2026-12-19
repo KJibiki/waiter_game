@@ -5,6 +5,7 @@ import { RestaurantView } from './stage3d.js';
 import { Restaurant } from './restaurant.js';
 import { makeItemMesh } from './props.js';
 import { Bgm } from './bgm.js';
+import { TrayController, SimTray, applyAxis, applyZero, calibStats, peakTilt, CALIB_SEC, CALIB_TRIES } from './tray.js';
 
 const $ = (id) => document.getElementById(id);
 const DEG = Math.PI / 180;
@@ -284,12 +285,21 @@ window.addEventListener('keydown', (e) => {
 for (const b of document.querySelectorAll('#dest button')) b.addEventListener('click', () => pickDest(b.dataset.p));
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 const STICK_MAX = 45; // スティックを端まで倒したときの板の傾き(°)
-function setP(x, z) { state.P.x = Math.max(-STICK_MAX, Math.min(STICK_MAX, x)); state.P.z = Math.max(-STICK_MAX, Math.min(STICK_MAX, z)); updateKnob(); }
+const TRAY_MAX = 60;  // お盆(BLE)のときの上限。現実の板は、ゲーム上より大きく傾くため
+// 入力: 'stick'(スティック・キーボード・ゲームパッド)/ 'tray'(お盆、BLE)
+let inputMode = 'stick';
+// スティック・キーボード・ゲームパッドの値。お盆のときは P に入れない(?mock=tray のときは、模擬のお盆を動かす)
+const manual = { x: 0, z: 0 };
+function setP(x, z) {
+  manual.x = Math.max(-STICK_MAX, Math.min(STICK_MAX, x)); manual.z = Math.max(-STICK_MAX, Math.min(STICK_MAX, z));
+  if (inputMode !== 'tray') { state.P.x = manual.x; state.P.z = manual.z; }
+  updateKnob();
+}
 const stickEl = $('stick'), knobEl = $('knob');
 let stickActive = false, stickVec = { x: 0, y: 0 };
 function updateKnob() {
   const r = stickEl.clientWidth / 2 - 28;
-  knobEl.style.transform = `translate(${(state.P.x / STICK_MAX) * r}px, ${(state.P.z / STICK_MAX) * r}px)`;
+  knobEl.style.transform = `translate(${(manual.x / STICK_MAX) * r}px, ${(manual.z / STICK_MAX) * r}px)`;
 }
 function stickFromPointer(e) {
   const rc = stickEl.getBoundingClientRect(), r = rc.width / 2 - 28;
@@ -322,7 +332,14 @@ function reset() {
 const bgm = new Bgm();
 $('bgmon').addEventListener('change', (e) => { bgm.setOn(e.target.checked); });
 $('bgmvol').addEventListener('input', (e) => { bgm.setVolume(e.target.value / 100); });
-$('start').addEventListener('click', () => { initAudio(); reset(); bgm.running = true; bgm.start(actx); });
+$('start').addEventListener('click', () => {
+  initAudio();
+  if (inputMode === 'tray') {
+    if (trayDev.state !== 'connected') { $('msg').innerHTML = '入力が「お盆」になっています。先に、右の「接続」を押して、お盆とつないでください。<br>(スティックで遊ぶときは、入力を「スティック・キーボード」に切り替えます)'; return; }
+    needCalib = true; // ゲームの開始のとき、ゼロ点補正をしてから始める
+  }
+  reset(); bgm.running = true; bgm.start(actx);
+});
 
 // ---------- 更新 ----------
 function updateItems(dt) {
@@ -419,23 +436,28 @@ function frame(now) {
   const sp = 40 * dt;
   if (state.phase === 'play') {
     readGamepad();
-    if (keys.has('ArrowRight')) setP(state.P.x + sp, state.P.z);
-    if (keys.has('ArrowLeft')) setP(state.P.x - sp, state.P.z);
-    if (keys.has('ArrowDown')) setP(state.P.x, state.P.z + sp);
-    if (keys.has('ArrowUp')) setP(state.P.x, state.P.z - sp);
+    if (keys.has('ArrowRight')) setP(manual.x + sp, manual.z);
+    if (keys.has('ArrowLeft')) setP(manual.x - sp, manual.z);
+    if (keys.has('ArrowDown')) setP(manual.x, manual.z + sp);
+    if (keys.has('ArrowUp')) setP(manual.x, manual.z - sp);
   }
 
   let G = { x: 0, z: 0 }, R = { x: 0, z: 0 };
-  const frozen = state.phase === 'play' && run.mode === 'work' && run.step === 'choose';
+  // お盆: 接続が切れた・ゼロ点補正の間は、ゲームの時間を止める(行き先を選ぶ間と同じ)
+  if (inputMode === 'tray' && state.phase === 'play' && needCalib && !calib.active && trayDev.state === 'connected') calibrate();
+  const trayHold = inputMode === 'tray' && state.phase === 'play' && (calib.active || needCalib || trayDev.state !== 'connected');
+  const frozen = state.phase === 'play' && (trayHold || (run.mode === 'work' && run.step === 'choose'));
   if (state.phase === 'play') {
-    if (frozen) chooseTick(dt); // 行き先を選ぶ間は、ゲームの時間を止める
+    if (frozen) { if (!trayHold) chooseTick(dt); } // 行き先を選ぶ間は、ゲームの時間を止める
     else { state.t += dt; rest.update(dt); updateRun(dt); updateItems(dt); }
   }
   R = loadAngle(state.items.filter((i) => i.state === 'landed' || i.state === 'leaving'));
   if (window.__autoBalance && state.phase === 'play') setP(R.x, R.z); // テスト用: 荷重を自動で打ち消す
+  const trayPk = inputMode === 'tray' ? updateTrayP() : null;
   G = tilt(R, state.P);
   if (state.phase === 'play') {
-    const over = frozen ? false : state.judge.step(G, dt);
+    // お盆のときは、30ms の間の最小・最大から、一瞬の傾きも判定に使う
+    const over = frozen ? false : state.judge.step(G, dt, trayPk ? peakTilt(R, trayPk) : undefined);
     if (over) startFalling(G);
     else if (rest.colds >= COLD_LIMIT) endCold();
   }
@@ -452,6 +474,7 @@ function frame(now) {
 
   renderer.render(scene, camera);
   drawHud(R, G);
+  drawTray(now);
   last = now;
   requestAnimationFrame(frame);
 }
@@ -592,6 +615,153 @@ function drawDest() {
   }
 }
 
+// ---------- お盆(BLE)----------
+// ?mock=tray を付けて開くと、ハードなしの模擬(SimTray)。スティック・キーボードで、模擬のお盆を傾ける
+const MOCK = new URLSearchParams(location.search).get('mock') === 'tray';
+const trayDev = MOCK ? new SimTray() : new TrayController();
+const AXIS_KEY = 'tray.axis';
+let axisCfg = { swap: false, flipX: false, flipZ: false };
+try { axisCfg = { ...axisCfg, ...JSON.parse(localStorage.getItem(AXIS_KEY) || '{}') }; } catch { /* 壊れていたら既定値 */ }
+const calib = { active: false, msg: '', sub: '', prog: 0, zero: { x: 0, z: 0 }, done: false, note: '', noteT: 0 };
+let needCalib = true;
+let trayView = null; // 表示用: 生(軸の補正後)と、補正後の P
+
+// 毎フレーム: 最新の値 → 軸の補正 → ゼロ点を引く → P。最小・最大(補正後)を返す
+function updateTrayP() {
+  if (MOCK) trayDev.setTarget(manual.x, manual.z);
+  const L = trayDev.latest;
+  if (!L) { trayView = null; return null; }
+  const raw = applyAxis(L, axisCfg);
+  const p = applyZero(raw, calib.zero, TRAY_MAX);
+  state.P.x = p.x; state.P.z = p.z;
+  trayView = { raw, p };
+  return trayDev.state === 'connected' ? p : null;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 2秒間の値を集める。途中で接続が切れたら null
+function collectLevel() {
+  return new Promise((resolve) => {
+    const samples = [], t0 = performance.now();
+    let done = false;
+    const offD = trayDev.on('data', (p) => { const v = applyAxis(p, axisCfg); samples.push({ x: v.x, z: v.z }); });
+    const offS = trayDev.on('state', (s) => { if (s !== 'connected') finish(null); });
+    const timer = setInterval(() => {
+      calib.prog = Math.min(1, (performance.now() - t0) / (CALIB_SEC * 1000));
+      if (calib.prog >= 1) finish(samples);
+    }, 30);
+    function finish(v) { if (done) return; done = true; clearInterval(timer); offD(); offS(); resolve(v); }
+  });
+}
+// ゼロ点補正(§4.2): 水平に構えた2秒間の平均。1.5° を超えて動いたら、やり直し(3回目は、その値で続ける)
+async function calibrate() {
+  if (calib.active || trayDev.state !== 'connected') return false;
+  calib.active = true; needCalib = false;
+  try {
+    for (let i = 1; ; i++) {
+      calib.msg = 'お盆を水平に構えて、動かさないでください';
+      calib.sub = i > 1 ? `${i} 回目` : ''; calib.prog = 0;
+      const s = await collectLevel();
+      if (!s) { needCalib = true; return false; }
+      const r = calibStats(s);
+      if (!r.moved || i >= CALIB_TRIES) {
+        calib.zero = { x: r.x, z: r.z }; calib.done = true;
+        calib.note = r.moved ? '少し動いていましたが、この値で続けます' : 'ゼロ点補正ができました';
+        calib.noteT = performance.now();
+        return true;
+      }
+      calib.msg = '動きました。もう一度';
+      calib.sub = `ゆれの幅: 左右 ${r.rangeX.toFixed(1)}° / 前後 ${r.rangeZ.toFixed(1)}°(1.5° 以内に)`;
+      calib.prog = 0;
+      await sleep(1200);
+      if (trayDev.state !== 'connected') { needCalib = true; return false; }
+    }
+  } finally { calib.active = false; }
+}
+
+function setInputMode(m) {
+  inputMode = m;
+  for (const r of document.querySelectorAll('input[name=inmode]')) r.checked = r.value === m;
+  $('traybox').style.display = m === 'tray' ? '' : 'none';
+  $('stick').classList.toggle('off', m === 'tray' && !MOCK);
+  if (m === 'tray') {
+    needCalib = true;
+    if (!MOCK && !TrayController.supported) $('trayerr').textContent = 'このブラウザでは Web Bluetooth が使えません。Chrome で、localhost から開いてください。';
+  } else {
+    state.P.x = manual.x; state.P.z = manual.z;
+  }
+}
+for (const r of document.querySelectorAll('input[name=inmode]')) r.addEventListener('change', () => { if (r.checked) setInputMode(r.value); });
+
+trayDev.on('state', (s) => { if (s !== 'connected') needCalib = true; });
+
+$('trayconn').addEventListener('click', async () => {
+  $('trayerr').textContent = '';
+  if (trayDev.state === 'connected' || trayDev.state === 'lost') { trayDev.disconnect(); return; }
+  try { await trayDev.connect(); }
+  catch (e) { if (e.name !== 'NotFoundError') $('trayerr').textContent = `接続できませんでした: ${e.message}`; } // NotFoundError = 選択画面を閉じた
+});
+$('traycal').addEventListener('click', () => {
+  if (state.phase === 'play') needCalib = true; // ゲーム中: 時間を止めて、補正してから再開
+  else calibrate();
+});
+for (const b of document.querySelectorAll('#traybox [data-cmd]')) {
+  b.addEventListener('click', async () => {
+    try { await trayDev.sendCommand(Number(b.dataset.cmd)); $('trayerr').textContent = ''; }
+    catch (e) { $('trayerr').textContent = `命令を送れませんでした: ${e.message}`; }
+  });
+}
+for (const [id, k] of [['axswap', 'swap'], ['axflipx', 'flipX'], ['axflipz', 'flipZ']]) {
+  const el = $(id); el.checked = !!axisCfg[k];
+  el.addEventListener('change', () => { axisCfg[k] = el.checked; localStorage.setItem(AXIS_KEY, JSON.stringify(axisCfg)); needCalib = true; });
+}
+if (MOCK) $('traylabel').textContent = 'お盆(模擬)';
+
+const STATE_LABEL = { idle: '未接続', connecting: '接続中…', connected: '接続済み', lost: '切断(再接続中)' };
+let trayUiT = 0;
+function drawTray(t) {
+  // 画面の上に出す案内: ゼロ点補正、接続が切れたとき
+  const ov = $('trayov');
+  let msg = '', sub = '', bar = false;
+  if (calib.active) { msg = calib.msg; sub = calib.sub; bar = true; }
+  else if (inputMode === 'tray' && state.phase === 'play') {
+    if (trayDev.state === 'lost') msg = 'お盆との接続が切れました。再接続しています…';
+    else if (trayDev.state === 'idle') { msg = 'お盆との接続が切れました'; sub = '右の「接続」を押して、つなぎ直してください。つながったら、ゼロ点補正をしてから再開します'; }
+    else if (trayDev.state === 'connecting') msg = '接続しています…';
+    else if (needCalib) msg = 'ゼロ点補正の準備中…';
+  }
+  ov.classList.toggle('hidden', !msg);
+  if (msg) {
+    if ($('trayovmsg').textContent !== msg) $('trayovmsg').textContent = msg;
+    if ($('trayovsub').textContent !== sub) $('trayovsub').textContent = sub;
+    $('calbar').classList.toggle('hidden', !bar);
+    $('calfill').style.width = `${(calib.prog * 100).toFixed(0)}%`;
+  }
+
+  // 右のパネル(10回/秒)
+  if (inputMode !== 'tray' || t - trayUiT < 100) return;
+  trayUiT = t;
+  const st = $('traystate'), s = trayDev.state;
+  st.textContent = STATE_LABEL[s]; st.className = `pill ${s}`;
+  $('trayconn').textContent = s === 'connected' || s === 'lost' ? '切断' : '接続';
+  $('trayconn').disabled = s === 'connecting';
+  $('traycal').disabled = s !== 'connected' || calib.active;
+  const g = trayDev.stats;
+  $('traystats').textContent = s === 'idle' ? '受信 - 回/秒 ・ 欠け - ・ 最大間隔 - ms'
+    : `受信 ${g.rate} 回/秒 ・ 欠け ${g.lossPct.toFixed(1)}% ・ 最大間隔 ${g.maxGapMs.toFixed(0)} ms`;
+  const f = (v) => (v >= 0 ? '+' : '') + v.toFixed(1);
+  const note = calib.note && t - calib.noteT < 3000 ? `<br><b>${calib.note}</b>` : '';
+  $('traynums').innerHTML = trayView
+    ? `生の角度(軸の補正後): 左右 ${f(trayView.raw.x)}° / 前後 ${f(trayView.raw.z)}°<br>` +
+      `ゼロ点: 左右 ${f(calib.zero.x)}° / 前後 ${f(calib.zero.z)}°${calib.done ? '' : '(未補正)'}<br>` +
+      `補正後の P: 左右 ${f(trayView.p.x)}° / 前後 ${f(trayView.p.z)}°<br>` +
+      `直近の最小〜最大: 左右 ${f(trayView.p.minX)}〜${f(trayView.p.maxX)}° / 前後 ${f(trayView.p.minZ)}〜${f(trayView.p.maxZ)}°${note}`
+    : 'まだ値を受け取っていません';
+}
+if (MOCK) setInputMode('tray');
+
+window.__tray = { tray: trayDev, calib, axisCfg, calibrate, setInputMode, get mode() { return inputMode; }, get needCalib() { return needCalib; } };
+if (MOCK) window.__simTray = trayDev; // テスト用: drop(ms) / spike(x, z, ms) / setTarget(x, z)
 window.__game = { state, reset, setP, run, walker, rig, rest, camera };
 window.__bgm = bgm; // テスト用
 requestAnimationFrame(frame);
