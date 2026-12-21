@@ -114,6 +114,9 @@ const COOK_STACK = 3;    // 調理器具は、入れ子にして3つまで重ね
 const MAX_STACK = 5;     // 鉄板・サラダ皿を重ねる枚数の上限
 const ITEM_GAP = 0.6;    // 物が1つずつ載る間隔(秒)
 const AUTO_SEC = 1.0;    // テスト用の自動決定(window.__autoChoose)で、決まるまでの時間(秒)
+const AUTO_ROUTE_SEC = 0.3; // 行き先を自動で決めるとき、決まるまでの時間(秒)
+// 行き先の選び方: false = 自動(既定。時間は止めない)/ true = 自分で選ぶ(K / H / J、選ぶ間は時間が止まる)
+let manualRoute = false;
 const COLD_LIMIT = 5;    // 冷めた料理を食べさせてよい回数(これに達するとゲームオーバー)
 const START = STOPS.K;
 const walker = new Walker(NODES.K, yawOf(...START.face));
@@ -205,11 +208,12 @@ function chooseTick(dt) {
   run.chooseT += dt;
   let d = run.pref;
   if (d && !feasible(d)) { say(d === 'H' ? 'ホールには、運ぶ物も片づける物もありません' : 'いまいる場所です'); run.pref = null; d = null; }
-  if (!d && window.__autoChoose && run.chooseT >= AUTO_SEC) d = autoPick(); // 自動決定は、テスト用だけ(遊ぶときは、選ぶまで時間が止まる)
+  if (!d && !manualRoute && run.chooseT >= AUTO_ROUTE_SEC) d = autoPick(); // 自動: 運ぶ物の多いところへ
+  if (!d && window.__autoChoose && run.chooseT >= AUTO_SEC) d = autoPick(); // テスト用(自分で選ぶときも、自動で決める)
   if (d) { run.pref = null; startLoad(d); }
 }
 function pickDest(d) { // k / h / j キー、またはボタン
-  if (state.phase !== 'play') return;
+  if (state.phase !== 'play' || !manualRoute) return;
   run.pref = d;
   if (run.mode === 'work' && run.step === 'choose' && !feasible(d)) { say(d === 'H' ? 'ホールには、運ぶ物も片づける物もありません' : 'いまいる場所です'); run.pref = null; }
 }
@@ -322,6 +326,15 @@ function readGamepad() {
     padActive = true; setP(ax * STICK_MAX, ay * STICK_MAX); return;
   }
 }
+function setManualRoute(on) {
+  manualRoute = on; $('manualroute').checked = on;
+  $('routehelp').textContent = on
+    ? '次に行く場所は、キーボードの K(キッチン)・H(ホール)・J(洗い場)、または画面下のボタンで選びます(選ぶ間は、ゲームの時間が止まります)。'
+    : '次に行く場所も、自動で決まります。';
+  if (!on) run.pref = null;
+}
+$('manualroute').addEventListener('change', (e) => setManualRoute(e.target.checked));
+setManualRoute(false);
 $('showgauge').addEventListener('change', (e) => { $('gaugebox').style.display = e.target.checked ? '' : 'none'; });
 
 function reset() {
@@ -446,7 +459,7 @@ function frame(now) {
   // お盆: 接続が切れた・ゼロ点補正の間は、ゲームの時間を止める(行き先を選ぶ間と同じ)
   if (inputMode === 'tray' && state.phase === 'play' && needCalib && !calib.active && trayDev.state === 'connected') calibrate();
   const trayHold = inputMode === 'tray' && state.phase === 'play' && (calib.active || needCalib || trayDev.state !== 'connected');
-  const frozen = state.phase === 'play' && (trayHold || (run.mode === 'work' && run.step === 'choose'));
+  const frozen = state.phase === 'play' && (trayHold || (manualRoute && run.mode === 'work' && run.step === 'choose'));
   if (state.phase === 'play') {
     if (frozen) { if (!trayHold) chooseTick(dt); } // 行き先を選ぶ間は、ゲームの時間を止める
     else { state.t += dt; rest.update(dt); updateRun(dt); updateItems(dt); }
@@ -604,8 +617,9 @@ function drawDest() {
     H: `片づけ ${rest.dirtyTables().length}${rest.coldTables().length ? ` / 冷め ${rest.coldTables().length}` : ''}${rest.saladWaiting() ? ` / サラダ待ち ${rest.saladWaiting()}` : ''}`,
     W: `洗済 ${rest.wash.clean + rest.wash.cleanK + rest.wash.cleanS}`,
   };
+  $('dest').style.display = manualRoute ? '' : 'none';
   const pr = $('prompt');
-  const txt = choosing ? '⏸ 時間が止まっています。次の行き先を選んでください(K / H / J)' : '';
+  const txt = choosing && manualRoute ? '⏸ 時間が止まっています。次の行き先を選んでください(K / H / J)' : '';
   if (pr.textContent !== txt) pr.textContent = txt; pr.style.display = txt ? '' : 'none';
   for (const b of document.querySelectorAll('#dest button')) {
     const p = b.dataset.p;
@@ -717,7 +731,7 @@ for (const [id, k] of [['axswap', 'swap'], ['axflipx', 'flipX'], ['axflipz', 'fl
 }
 if (MOCK) $('traylabel').textContent = 'お盆(模擬)';
 
-const STATE_LABEL = { idle: '未接続', connecting: '接続中…', connected: '接続済み', lost: '切断(再接続中)' };
+const STATE_LABEL = { idle: '未接続', connecting: '接続中…', connected: '接続済み', lost: '値が届かない(復帰待ち)' };
 let trayUiT = 0;
 function drawTray(t) {
   // 画面の上に出す案内: ゼロ点補正、接続が切れたとき
@@ -725,7 +739,10 @@ function drawTray(t) {
   let msg = '', sub = '', bar = false;
   if (calib.active) { msg = calib.msg; sub = calib.sub; bar = true; }
   else if (inputMode === 'tray' && state.phase === 'play') {
-    if (trayDev.state === 'lost') msg = 'お盆との接続が切れました。再接続しています…';
+    if (trayDev.state === 'lost') {
+      msg = 'お盆から値が届きません。復帰を待っています…';
+      sub = 'Bluetooth の接続か、センサーの配線(SDA・SCL・VCC・GND)が外れていないか確かめてください。戻ったら、ゼロ点補正をしてから再開します';
+    }
     else if (trayDev.state === 'idle') { msg = 'お盆との接続が切れました'; sub = '右の「接続」を押して、つなぎ直してください。つながったら、ゼロ点補正をしてから再開します'; }
     else if (trayDev.state === 'connecting') msg = '接続しています…';
     else if (needCalib) msg = 'ゼロ点補正の準備中…';
