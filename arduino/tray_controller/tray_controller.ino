@@ -64,6 +64,10 @@ const uint32_t SEND_MS   = 30;     // 送信: 約33回/秒
 bool sensorOk = false;
 uint8_t readFailCount = 0;
 uint32_t lastSensorRetry = 0;
+uint32_t lastHealthMs = 0;      // センサーの設定を確かめた時刻
+uint8_t lastRaw[14];            // 前回の読み取り(値が固まっていないかの確認用)
+uint16_t sameCount = 0;         // 同じ値が続いた回数
+uint32_t lastGoodSampleMs = 0;  // 最後に正しい値を得た時刻(古い値は送らない)
 
 bool useGyro = (USE_GYRO != 0);
 float angX = 0, angZ = 0;       // 平滑化・フィルタ後の角度 [°]
@@ -89,6 +93,8 @@ uint32_t lastSendMs = 0;
 // デバッグ用の数
 uint16_t sampleCount = 0, sendCount = 0;
 uint32_t lastDebugMs = 0;
+uint16_t errCount = 0;      // 読み取りの失敗(毎秒の数)
+uint16_t recoverTotal = 0;  // 復帰の処理をした回数(起動からの合計)
 
 // ---------------------------------------------------------------
 // I2C
@@ -139,14 +145,62 @@ bool initSensor() {
   return ok;
 }
 
-// 失敗が続いたら Wire を初期化し直す
-void recoverSensor() {
-  Serial.println("センサーの読み取りに失敗。I2C を初期化し直します");
+// I2C の線が詰まったとき(センサーが SDA を LOW に押さえたまま)を解く。
+// 通信の途中で線が一瞬外れると起きる。SCL を最大9回動かして、センサーに残りのビットを吐き出させ、
+// 最後に STOP を送る。線は「LOW に引く」か「手を離す(プルアップで HIGH)」だけにする(ショートさせない)。
+#if defined(PIN_WIRE_SDA) && defined(PIN_WIRE_SCL)
+const int I2C_SDA_PIN = PIN_WIRE_SDA, I2C_SCL_PIN = PIN_WIRE_SCL;
+#else
+const int I2C_SDA_PIN = SDA, I2C_SCL_PIN = SCL;
+#endif
+void i2cLow(int pin)     { digitalWrite(pin, LOW); pinMode(pin, OUTPUT); }
+void i2cRelease(int pin) { pinMode(pin, INPUT_PULLUP); }
+
+bool i2cBusClear() {
   Wire.end();
+  i2cRelease(I2C_SDA_PIN);
+  i2cRelease(I2C_SCL_PIN);
+  delayMicroseconds(10);
+  bool stuck = digitalRead(I2C_SDA_PIN) == LOW;
+  for (uint8_t i = 0; i < 9 && digitalRead(I2C_SDA_PIN) == LOW; i++) {
+    i2cLow(I2C_SCL_PIN);     delayMicroseconds(5);
+    i2cRelease(I2C_SCL_PIN); delayMicroseconds(5);
+  }
+  // STOP: SCL が HIGH の間に、SDA を LOW → HIGH
+  i2cLow(I2C_SDA_PIN);     delayMicroseconds(5);
+  i2cRelease(I2C_SCL_PIN); delayMicroseconds(5);
+  i2cRelease(I2C_SDA_PIN); delayMicroseconds(5);
+  return stuck;
+}
+
+// センサーを使える状態に戻す: I2C の線を解き、Wire を初期化し直し、センサーを設定し直す
+void recoverSensor(const char* reason) {
+  recoverTotal++;
+  Serial.print("[復帰 ");
+  Serial.print(recoverTotal);
+  Serial.print("] ");
+  Serial.println(reason);
+  if (i2cBusClear()) Serial.println("  I2C の線が詰まっていたので、解きました(SDA が LOW のまま)");
   startWire();
   sensorOk = initSensor();
   readFailCount = 0;
+  sameCount = 0;
   angInit = false;
+  lastHealthMs = millis();
+}
+
+// 0.5秒ごとに、センサーの設定が残っているかを確かめる。
+// 電源が一瞬切れるとセンサーはリセットされ、スリープに戻る(読み取りはできるが、値が固まる)。
+void checkSensorHealth() {
+  uint8_t pwr = 0, acfg = 0;
+  if (!readRegs(REG_PWR_MGMT_1, &pwr, 1) || !readRegs(REG_ACCEL_CONFIG, &acfg, 1)) {
+    errCount++;
+    if (++readFailCount >= 5) recoverSensor("センサーの設定を読めません(配線が外れた可能性)");
+    return;
+  }
+  if ((pwr & 0x40) || acfg != 0x08) {
+    recoverSensor("センサーがリセットされていました(電源が一瞬切れた可能性。VCC・GND の線を確かめてください)");
+  }
 }
 
 // ---------------------------------------------------------------
@@ -186,10 +240,20 @@ void startGyroCal() {
 bool sampleSensor(float& outX, float& outZ) {
   uint8_t buf[14];
   if (!readRegs(REG_ACCEL_XOUT_H, buf, 14)) {
-    if (++readFailCount >= 5) recoverSensor();
+    errCount++;
+    if (++readFailCount >= 5) recoverSensor("センサーの読み取りに5回続けて失敗(SDA・SCL の線が外れた可能性)");
     return false;
   }
   readFailCount = 0;
+
+  // 14バイト(加速度・温度・ジャイロ)がまったく同じ値のまま続くことは、ふつうはない(雑音があるため)。
+  // 0.5秒続いたら、センサーが止まっていると見なす。
+  if (memcmp(buf, lastRaw, 14) == 0) {
+    if (++sameCount >= 50) { recoverSensor("センサーの値が0.5秒変わりません(センサーが止まった可能性)"); return false; }
+  } else {
+    sameCount = 0;
+    memcpy(lastRaw, buf, 14);
+  }
 
   int16_t raw[7];
   for (uint8_t i = 0; i < 7; i++) raw[i] = (int16_t)((buf[2 * i] << 8) | buf[2 * i + 1]);
@@ -266,6 +330,7 @@ void recordSample(float x, float z) {
   if (latestZ > curMaxZ) curMaxZ = latestZ;
   haveSample = true;
   sampleCount++;
+  lastGoodSampleMs = millis();
 }
 
 // ---------------------------------------------------------------
@@ -283,7 +348,10 @@ void sendPacket() {
   int16_t minX = min(curMinX, prevMinX), maxX = max(curMaxX, prevMaxX);
   int16_t minZ = min(curMinZ, prevMinZ), maxZ = max(curMaxZ, prevMaxZ);
 
-  if (haveSample && BLE.connected()) {
+  // 新しい値が 100ms 以上ない(センサーの不調)ときは送らない。
+  // 古い値を送り続けると、ブラウザ側で気づけないため(送らなければ、ブラウザは途絶として時間を止める)。
+  bool fresh = haveSample && (millis() - lastGoodSampleMs) < 100;
+  if (fresh && BLE.connected()) {
     uint8_t buf[14];
     putI16(buf + 0, (int16_t)seq);
     putI16(buf + 2, latestX);
@@ -405,10 +473,11 @@ void loop() {
     recordSample(x, z);
 #else
     if (sensorOk) {
-      if (sampleSensor(x, z)) recordSample(x, z);
+      if (millis() - lastHealthMs >= 500) { lastHealthMs = millis(); checkSensorHealth(); }
+      if (sensorOk && sampleSensor(x, z)) recordSample(x, z);
     } else if (millis() - lastSensorRetry >= 1000) {
       lastSensorRetry = millis();  // 見つからないときは、1秒ごとにやり直す
-      recoverSensor();
+      recoverSensor("センサーを探し直します");
       if (sensorOk && useGyro) startGyroCal();
     }
 #endif
@@ -432,10 +501,16 @@ void loop() {
     Serial.print("/s  sample "); Serial.print(sampleCount);
     Serial.print("/s  ");
     Serial.print(useGyro ? "gyro" : "accel");
+#if !SIM_MODE
+    Serial.print("  err "); Serial.print(errCount);
+    Serial.print("  復帰 "); Serial.print(recoverTotal);
+    if (!sensorOk) Serial.print("  [センサーなし]");
+#endif
     if (gyroCalibrating) Serial.print(" (cal)");
     Serial.println(BLE.connected() ? "  [接続中]" : "  [接続待ち]");
     sampleCount = 0;
     sendCount = 0;
+    errCount = 0;
   }
 #endif
 }
