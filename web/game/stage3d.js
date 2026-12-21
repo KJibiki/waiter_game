@@ -2,7 +2,7 @@
 import * as THREE from './lib/three.module.js';
 import { ROOM, TABLES, FLOOR_Y, KITCHEN, WASH, COUNTER_Z, COUNTER_TOP, BOOTH, ZONES, SALAD } from './stage.js';
 import { makeItemMesh, setPelletHot } from './props.js';
-import { SLOTS, CLEAN_MAX, GUESTS } from './restaurant.js';
+import { SLOTS, CLEAN_MAX } from './restaurant.js';
 
 const std = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...extra });
 
@@ -164,8 +164,13 @@ export class RestaurantView {
     });
     this.washer = makePerson({ shirt: 0xc86a8a, skin: SKINS[1], hair: 0x7a7a82, apron: true, bun: true, scarf: 0x6a5ab0 });
     this.washer.position.set(WASH.lady.x, FLOOR_Y, WASH.lady.z); this.washer.rotation.y = 0; root.add(this.washer);
-    // 待合の椅子に座るお客さん
-    for (const x of [-12.9, -11.1]) { const w = makePerson({ shirt: SHIRTS[Math.floor(x * 3 + 40) % SHIRTS.length], skin: SKINS[Math.abs(Math.round(x)) % SKINS.length], hair: HAIRS[Math.abs(Math.round(x)) % HAIRS.length], seated: true }); w.position.set(x, FLOOR_Y + 0.5, 12.8); w.rotation.y = Math.PI; root.add(w); }
+    // 入口で席を待っているお客さん: 待合の椅子(2人)と、入口の横に立って並ぶ人
+    this.lobby = [];
+    for (const x of [-12.9, -11.1]) { const w = makePerson({ shirt: SHIRTS[Math.floor(x * 3 + 40) % SHIRTS.length], skin: SKINS[Math.abs(Math.round(x)) % SKINS.length], hair: HAIRS[Math.abs(Math.round(x)) % HAIRS.length], seated: true }); w.position.set(x, FLOOR_Y + 0.5, 12.8); w.rotation.y = Math.PI; root.add(w); this.lobby.push(w); }
+    for (let i = 0; i < 12; i++) {
+      const w = makePerson({ shirt: SHIRTS[(i * 3 + 1) % SHIRTS.length], skin: SKINS[i % SKINS.length], hair: HAIRS[(i * 2) % HAIRS.length], bun: i % 4 === 1 });
+      w.position.set(2.6 + (i % 6) * 0.95, FLOOR_Y, 12.6 - Math.floor(i / 6) * 1.0); w.rotation.y = Math.PI; root.add(w); this.lobby.push(w);
+    }
 
     // ボックス席: テーブルを2つの長椅子ではさむ。お客さんと、テーブルの上の皿
     const topMat = std(0xb98552), legMat = std(0x6f4a2a), benchMat = std(0x8a3b2a), backMat = std(0x6e2f22);
@@ -186,11 +191,11 @@ export class RestaurantView {
       // お客さん(2〜4人)
       const seats = [];
       for (const sx of [-1, 1]) for (const z of [-0.65, 0.65]) seats.push([sx, z]);
-      const guests = [0, 3, 1, 2].slice(0, GUESTS[t.id] ?? 3).map((i) => seats[i]);
-      for (const [sx, z] of guests) {
+      const people = [0, 3, 1, 2].map((i) => seats[i]).map(([sx, z]) => {
         const p = makePerson({ shirt: SHIRTS[Math.floor(Math.random() * SHIRTS.length)], skin: SKINS[Math.floor(Math.random() * SKINS.length)], hair: HAIRS[Math.floor(Math.random() * HAIRS.length)], seated: true, bun: Math.random() < 0.15 });
         p.position.set(sx * BOOTH.benchX, seatH, z); p.rotation.y = -sx * Math.PI / 2; g.add(p);
-      }
+        return p;
+      });
       // テーブルの上: 食べている料理と、汚れた皿・コップ
       const ty = topY - FLOOR_Y;
       const eatMeal = makeItemMesh({ kind: 'meal' }), eatCup = makeItemMesh({ kind: 'cupWater' });
@@ -204,7 +209,7 @@ export class RestaurantView {
       const spots = [[-0.55, -0.45], [0.55, -0.45], [-0.55, 0.45], [0.55, 0.45]];
       const saladIn = spots.map(([x, z]) => { const p = makeItemMesh({ kind: 'salad', n: 1 }); p.scale.setScalar(1.6); p.position.set(x, ty, z); p.visible = false; g.add(p); return p; });
       const saladDirty = spots.map(([x, z]) => { const p = makeItemMesh({ kind: 'salad', n: 1, dirty: true }); p.scale.setScalar(1.6); p.position.set(x, ty, z); p.visible = false; g.add(p); return p; });
-      this.tables[t.id] = { eatMeal, eatCup, dirtyP, dirtyC, saladIn, saladDirty, bubble: sp };
+      this.tables[t.id] = { eatMeal, eatCup, dirtyP, dirtyC, saladIn, saladDirty, bubble: sp, people };
     }
   }
 
@@ -228,8 +233,12 @@ export class RestaurantView {
     this.saladClean.forEach((p, i) => { p.visible = i < w.cleanS; });
     let left = rest.bar;
     for (const st of this.barStacks) { const n = Math.min(6, left); left -= n; st.forEach((p, k) => { p.visible = k < n; }); }
+    const waiting = rest.lobbyPeople ? rest.lobbyPeople() : 0;
+    this.lobby.forEach((p, i) => { p.visible = i < waiting; });
     for (const tb of rest.tables) {
       const v = this.tables[tb.id];
+      const n = tb.phase === 'empty' ? 0 : tb.size;
+      v.people.forEach((p, i) => { p.visible = i < n; });
       v.eatMeal.visible = tb.phase === 'eat' && tb.eatKind === 'meal'; v.eatCup.visible = tb.phase === 'eat' && tb.eatKind === 'cupWater';
       if (v.eatMeal.visible) setPelletHot(v.eatMeal, !tb.cold);
       v.dirtyP.forEach((p, i) => { p.visible = i < tb.dirty.p; }); v.dirtyC.forEach((c, i) => { c.visible = i < tb.dirty.c; });

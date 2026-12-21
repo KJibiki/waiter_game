@@ -12,6 +12,7 @@ export const T = {
   heat: [14, 24],       // ペレットが熱いままの時間(これを過ぎると冷める)
   coldPatience: 30,     // 冷めたまま待てる時間。これを過ぎると、冷めた料理を食べさせたことになる
   swap: [3, 5],         // キッチンでペレットを交換する時間
+  reorder: [3, 6],      // (来店の流れ)食べ終わってから、もう1品注文するまでの時間
   wash: { p: 2.0, s: 0.35, k: 1.2 }, // 洗う時間(鉄板1枚、サラダ皿1枚、調理器具1つ)
 };
 export const CLEAN_MAX = 12;      // 洗い場に置いておける洗い済みの鉄板
@@ -23,15 +24,27 @@ export const BAR_TOTAL = 44;      // サラダ皿の数(全部で)
 export const IRON_TOTAL = 12;     // 鉄板の数(全部で)
 // 各テーブルの人数(サラダ皿はこの数だけ必要)
 export const GUESTS = { 1: 3, 2: 2, 3: 4, 4: 3, 5: 2, 6: 4 };
+export const BOOTH_SEATS = 4; // (来店の流れ)ボックス席の席数。どのテーブルにも4人まで座れる
+export const PATIENCE = 45;  // (来店の流れ)席が空くのを待てる時間(秒)
+export const SECOND_ORDER = 0.25; // (来店の流れ)もう1品(飲み物)を頼む割合
 const rnd = (rng, [a, b]) => a + rng() * (b - a);
 
 export class Restaurant {
+  // opts.flow = true: 来店の流れ(お客さんが来て、席が空いていれば座り、食べ終わったら帰る)。
+  //   席に座れるのは、片づいた(汚れた物のない)テーブルだけ。待ちきれないと帰る(walkouts に人数を足す)
+  // opts.flow なし: 各テーブルに、同じお客さんが座り続けて、注文を繰り返す(以前の動き)
   constructor(tableIds, rng = Math.random, opts = {}) {
     this.rng = rng; this.t = 0; this.nextId = 1;
+    this.flow = !!opts.flow;
+    this.patience = opts.patience ?? PATIENCE;
     this.tables = tableIds.map((id) => ({
-      id, phase: 'think', timer: rnd(rng, [2, 12]), dirty: { p: 0, c: 0, s: 0 }, order: null, eatKind: null,
-      size: GUESTS[id] ?? 3, inuse: 0, cold: false, heatLeft: 0, coldWait: 0, penalized: false,
+      id, phase: this.flow ? 'empty' : 'think', timer: rnd(rng, [2, 12]), dirty: { p: 0, c: 0, s: 0 }, order: null, eatKind: null,
+      cap: this.flow ? BOOTH_SEATS : GUESTS[id] ?? 3, size: this.flow ? 0 : GUESTS[id] ?? 3, inuse: 0, cold: false, heatLeft: 0, coldWait: 0, penalized: false, ordersLeft: 0,
     }));
+    this.lobby = [];                                               // 入口で席を待っているお客さん [{ n, wait }]
+    this.walkouts = 0;                                             // 待ちきれずに帰った人数
+    this.visits = 0;                                               // 食べ終わって帰った組
+    this.log = [];                                                 // 画面に知らせる出来事({ type: 'walkout' | 'seat' | 'leave', ... })
     this.queue = [];                                              // 作るのを待っている注文
     this.chefs = [{ order: null, left: 0 }, { order: null, left: 0 }];
     this.counter = Array(SLOTS).fill(null);                       // 出来上がった注文
@@ -62,6 +75,25 @@ export class Restaurant {
   dirtyTables() { return this.tables.filter((t) => this.dirtyOf(t) > 0).sort((a, b) => this.dirtyOf(b) - this.dirtyOf(a)).map((t) => t.id); }
   coldTables() { return this.tables.filter((t) => t.phase === 'eat' && t.cold).map((t) => t.id); }
   saladWaiting() { return this.tables.filter((t) => t.phase === 'salad').length; }
+  occupied() { return this.tables.filter((t) => t.phase !== 'empty'); }
+  lobbyPeople() { return this.lobby.reduce((a, g) => a + g.n, 0); }
+
+  // ---- 来店の流れ ----
+  arrive(n) { this.lobby.push({ n, wait: 0 }); }
+  // 片づいた空き席のうち、人数が入る一番小さい席
+  freeTableFor(n) {
+    return this.tables.filter((t) => t.phase === 'empty' && this.dirtyOf(t) === 0 && t.cap >= n).sort((a, b) => a.cap - b.cap)[0] || null;
+  }
+  placeOrder(tb, kind) {
+    const o = { id: this.nextId++, table: tb.id, kind, state: 'queued', at: this.t };
+    tb.order = o; tb.phase = 'wait'; this.queue.push(o);
+  }
+  // 運んでいる途中でなくなった注文(落とした・ほかのお客さんが取った)を、作り直す
+  requeue(tid) {
+    const tb = this.byId(tid);
+    if (!tb || tb.phase !== 'wait' || !tb.order) return false;
+    tb.order.state = 'queued'; this.queue.push(tb.order); return true;
+  }
 
   // 数えて、物が増えたり減ったりしないことを確かめるため(ウェイターが運んでいる分は含まない)
   ironTotal() {
@@ -85,15 +117,32 @@ export class Restaurant {
 
   update(dt) {
     this.t += dt;
+    if (this.flow) {
+      // 待っているお客さん: 席が空いていれば座る(来た順。入る席がない組は、後ろの組に先を譲る)。待ちきれなければ帰る
+      for (const g of this.lobby) g.wait += dt;
+      for (const g of [...this.lobby]) {
+        const tb = this.freeTableFor(g.n);
+        if (tb) {
+          this.lobby.splice(this.lobby.indexOf(g), 1);
+          Object.assign(tb, { phase: 'salad', size: g.n, ordersLeft: this.rng() < SECOND_ORDER ? 2 : 1, cold: false, penalized: false, eatKind: null });
+          this.log.push({ type: 'seat', table: tb.id, n: g.n });
+        } else if (g.wait > this.patience) {
+          this.lobby.splice(this.lobby.indexOf(g), 1);
+          this.walkouts += g.n; this.log.push({ type: 'walkout', n: g.n });
+        }
+      }
+    }
     for (const tb of this.tables) {
       if (tb.phase === 'think') {
         tb.timer -= dt;
-        if (tb.timer <= 0) tb.phase = 'salad';
+        if (tb.timer <= 0) {
+          if (this.flow && tb.inuse > 0) this.placeOrder(tb, 'cupWater'); // もう1品(飲み物)
+          else tb.phase = 'salad';
+        }
       }
       if (tb.phase === 'salad' && this.bar >= tb.size) { // サラダを取って、注文する
         this.bar -= tb.size; tb.inuse = tb.size;
-        const o = { id: this.nextId++, table: tb.id, kind: this.rng() < 0.7 ? 'meal' : 'cupWater', state: 'queued', at: this.t };
-        tb.order = o; tb.phase = 'wait'; this.queue.push(o);
+        this.placeOrder(tb, this.rng() < (this.flow ? 0.8 : 0.7) ? 'meal' : 'cupWater');
       } else if (tb.phase === 'eat') {
         const meal = tb.eatKind === 'meal';
         if (meal && !tb.cold) { tb.heatLeft -= dt; if (tb.heatLeft <= 0) { tb.cold = true; tb.coldWait = 0; } }
@@ -106,8 +155,18 @@ export class Restaurant {
         } else tb.timer -= dt;
         if (tb.timer <= 0) {
           if (meal) tb.dirty.p++; else tb.dirty.c++;
-          tb.dirty.s += tb.inuse; tb.inuse = 0;
-          tb.phase = 'think'; tb.timer = rnd(this.rng, T.think); tb.eatKind = null; tb.cold = false;
+          tb.eatKind = null; tb.cold = false;
+          if (this.flow) {
+            tb.ordersLeft--;
+            if (tb.ordersLeft > 0) { tb.phase = 'think'; tb.timer = rnd(this.rng, T.reorder); } // もう1品
+            else { // 帰る。サラダ皿は、テーブルに残る
+              tb.dirty.s += tb.inuse; tb.inuse = 0; tb.phase = 'empty'; tb.size = 0;
+              this.visits++; this.log.push({ type: 'leave', table: tb.id });
+            }
+          } else {
+            tb.dirty.s += tb.inuse; tb.inuse = 0;
+            tb.phase = 'think'; tb.timer = rnd(this.rng, T.think);
+          }
         }
       } else if (tb.phase === 'swap') {
         tb.coldWait += dt;

@@ -22,9 +22,20 @@
   #status { font-size:12px; line-height:1.6; font-variant-numeric:tabular-nums; }
   #bar { height:14px; border-radius:7px; background:#e8dfca; overflow:hidden; }
   #barfill { height:100%; width:0; background:var(--ok); transition:background .1s; }
-  #hudbar { position:absolute; left:50%; top:0; transform:translateX(-50%); width:46%; max-width:520px; text-shadow:none; }
-  #time, #served { display:inline-block; min-width:9em; font-variant-numeric:tabular-nums; }
-  #served { text-align:right; }
+  #hudbar { position:absolute; left:50%; top:0; transform:translateX(-50%); width:30%; max-width:420px; text-shadow:none; }
+  #time, #served { display:inline-block; min-width:9em; font-variant-numeric:tabular-nums; font-size:14px; white-space:nowrap; }
+  #time.last { color:var(--ng); }
+  #lefttop { display:flex; flex-direction:column; gap:2px; }
+  #served { font-size:13px; line-height:1.35; }
+  #served b.near { color:var(--ng); }
+  #served small { font-weight:500; color:#6a5a45; }
+  #alert { position:absolute; left:50%; top:80px; transform:translateX(-50%); max-width:80%; padding:6px 18px; border-radius:18px; font-weight:700; font-size:15px; color:#fff; background:#c8501e; box-shadow:0 2px 10px #0004; pointer-events:none; text-align:center; z-index:3; }
+  #alert.bad { background:var(--ng); }
+  #alert.info { background:#3a6d8d; }
+  #alert.hidden { display:none; }
+  #stagesel { margin:10px 0; }
+  #stagesel label { flex-direction:column; gap:0; line-height:1.3; }
+  #stagesel small { font-size:11px; color:#6a5a45; font-weight:500; }
   #bar2 { position:relative; height:18px; border-radius:9px; background:#e8dfcaee; overflow:hidden; border:1px solid #b9a982; }
   #barfill2 { height:100%; width:0; background:var(--ok); }
   #bar2 i.m13 { position:absolute; left:65%; top:0; bottom:0; width:2px; background:#8a6a2a; }
@@ -83,17 +94,25 @@
 <div id="app">
   <div id="stage">
     <canvas id="scene"></canvas>
-    <div id="topinfo"><span id="time">0.0 秒</span><div id="hudbar"><div id="bar2"><div id="barfill2"></div><i class="m13"></i></div><div id="hudtext"><span id="gtext">傾き 0.0°</span><span id="dtext"></span></div></div><span id="served">運んだ数 0</span></div>
+    <div id="topinfo"><div id="lefttop"><span id="time">11:00 開店</span><span id="served"></span></div><div id="hudbar"><div id="bar2"><div id="barfill2"></div><i class="m13"></i></div><div id="hudtext"><span id="gtext">傾き 0.0°</span><span id="dtext"></span></div></div></div>
     <canvas id="rmap" width="400" height="280"></canvas>
     <div id="route"></div>
+    <div id="alert" class="hidden"></div>
     <div id="prompt" style="display:none"></div>
     <div id="dest"><button data-p="K"><b>K</b>キッチン<span class="bdg"></span></button><button data-p="H"><b>H</b>ホール<span class="bdg"></span></button><button data-p="W"><b>J</b>洗い場<span class="bdg"></span></button></div>
     <div id="trayov" class="hidden"><div class="box"><p id="trayovmsg"></p><div id="calbar"><div id="calfill"></div></div><p id="trayovsub" class="hint"></p></div></div>
     <div id="center">
       <div id="card">
         <h1 id="title">ウェイター・バランスゲーム(試作)</h1>
-        <p id="msg">ウェイターは自動で歩きます。<span id="routehelp">次に行く場所も、自動で決まります。</span>キッチンで料理(鉄板)と汚れた調理器具を載せ、ホールで料理を渡して汚れた物を下げ、冷めた鉄板をキッチンに運んでペレットを交換し、洗い場で洗い物を下ろして洗った物を載せます。洗ったサラダ皿は、入口の近くのサラダバーへ。右側のスティック(またはキーボードの矢印、ゲームパッド)で「板の傾き」を操作して、お盆を水平に保ってください。<br>お盆の傾きが13°を超えた状態が2秒続くか、一瞬でも20°に達するとゲームオーバーです。</p>
-        <button id="start">スタート</button>
+        <p id="msg">開店から閉店まで、お店を回しきればクリアです。お客さんは入口から来て、片づいた席に座り、食べ終わると帰ります。ウェイターは自動で歩きます。<span id="routehelp">次に行く場所も、自動で決まります。</span>キッチンで料理(鉄板)を載せ、ホールで料理を渡して汚れた物を下げ、洗い場へ運びます。右側のスティック(またはキーボードの矢印、ゲームパッド)で「板の傾き」を操作して、お盆を水平に保ってください。<br>
+        <b>ゲームオーバー</b>(回数はステージごと): お盆が傾いて(13°超えが2秒、または一瞬でも20°)皿を落とす / 冷めた料理を食べさせる / 席が空かずにお客さんが帰る。<br>
+        <b>突発イベント</b>: ホールでは、お客さんが勝手にお盆に物を置いたり(紫のしるし)、お盆から物を取ったりします。</p>
+        <div class="seg" id="stagesel">
+          <label><input type="radio" name="stage" value="0" checked>1. 平日のランチ<small>4分 ・ 落下3 冷め3 帰宅8人</small></label>
+          <label><input type="radio" name="stage" value="1">2. 週末のランチ<small>5分 ・ 落下2 冷め3 帰宅7人</small></label>
+          <label><input type="radio" name="stage" value="2">3. 金曜のディナー<small>6分 ・ 落下2 冷め2 帰宅6人</small></label>
+        </div>
+        <button id="start">開店する</button>
       </div>
     </div>
   </div>

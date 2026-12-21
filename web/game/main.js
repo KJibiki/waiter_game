@@ -3,6 +3,7 @@ import { X0, DANGER_MIN, DEAD, DANGER_SEC, WEIGHT_RAMP, itemMass, ease, loadAngl
 import { ROOM, NODES, TABLES, STOPS, ZONES, FLOOR_Y, SALAD, routeBetween, orderStops, placeOf, Walker, yawOf } from './stage.js';
 import { RestaurantView } from './stage3d.js';
 import { Restaurant } from './restaurant.js';
+import { Business, STAGES, PHASE_LABEL, fmtClock, fmtLeft } from './business.js';
 import { makeItemMesh } from './props.js';
 import { Bgm } from './bgm.js';
 import { TrayController, SimTray, applyAxis, applyZero, calibStats, peakTilt, CALIB_SEC, CALIB_TRIES } from './tray.js';
@@ -88,12 +89,13 @@ function randomPos(kind) {
   }
   return null;
 }
-function spawnItem(spec) {
+// opt.markSec: しるしを出しておく時間(突発イベントは短い)、opt.color: しるしの色
+function spawnItem(spec, opt = {}) {
   const item = { ...spec };
   const pos = randomPos(item.kind); if (!pos) return false;
-  Object.assign(item, pos, { state: 'marker', t0: state.t, mass: itemMass(item), w: 0 });
+  Object.assign(item, pos, { state: 'marker', t0: state.t, mass: itemMass(item), w: 0, markSec: opt.markSec ?? MARKER_SEC });
   item.mesh = makeMesh(item); item.mesh.visible = false; tray.add(item.mesh);
-  item.mark = new THREE.Mesh(markerGeo(item.kind), new THREE.MeshBasicMaterial({ color: 0xe0301e, transparent: true }));
+  item.mark = new THREE.Mesh(markerGeo(item.kind), new THREE.MeshBasicMaterial({ color: opt.color ?? 0xe0301e, transparent: true }));
   item.mark.rotation.x = -Math.PI / 2; item.mark.position.set(pos.x, TRAY_TOP + 0.005, pos.z); tray.add(item.mark);
   state.items.push(item);
   return true;
@@ -117,23 +119,33 @@ const AUTO_SEC = 1.0;    // テスト用の自動決定(window.__autoChoose)で�
 const AUTO_ROUTE_SEC = 0.3; // 行き先を自動で決めるとき、決まるまでの時間(秒)
 // 行き先の選び方: false = 自動(既定。時間は止めない)/ true = 自分で選ぶ(K / H / J、選ぶ間は時間が止まる)
 let manualRoute = false;
-const COLD_LIMIT = 5;    // 冷めた料理を食べさせてよい回数(これに達するとゲームオーバー)
 const START = STOPS.K;
 const walker = new Walker(NODES.K, yawOf(...START.face));
-const rest = new Restaurant(TABLES.map((t) => t.id));
-const newRun = () => ({ mode: 'turn', at: 'K', to: null, dest: null, legs: [], tasks: [], workT: 0, settleT: 0, step: 'drop', chooseT: 0, pref: 'H', loading: false, loadWait: 0, msg: '', msgT: 0 });
+// 営業(ステージ): 開店 → 営業 → 閉店。お客さんは入口から来て、片づいた席に座り、食べ終わったら帰る
+let stageIdx = 0;
+let biz = new Business(STAGES[stageIdx]);
+const newRestaurant = () => new Restaurant(TABLES.map((t) => t.id), Math.random, { flow: true, patience: STAGES[stageIdx].patience });
+const rest = newRestaurant();
+const newRun = () => ({ mode: 'turn', at: 'K', to: null, dest: null, legs: [], tasks: [], workT: 0, settleT: 0, step: 'drop', chooseT: 0, pref: null, loading: false, loadWait: 0, msg: '', msgT: 0 });
 const run = newRun();
 
 function runReset() {
   Object.assign(walker, { x: NODES.K[0], z: NODES.K[1], ry: yawOf(...START.face), v: 0, pts: [] });
   Object.assign(run, newRun());
-  Object.assign(rest, new Restaurant(TABLES.map((t) => t.id))); rest.seed();
+  biz = new Business(STAGES[stageIdx]);
+  Object.assign(rest, newRestaurant()); // 開店のとき、店は空っぽ(お客さんは、これから来る)
 }
 const trayItems = () => state.items.filter((i) => i.state !== 'leaving');
 const trayCount = () => trayItems().length;
 const landed = () => state.items.filter((i) => i.state === 'landed');
 function leave(it, after) { if (it.state !== 'landed') return; it.state = 'leaving'; it.leaveT = state.t; playServe(); if (after) after(it); }
 const say = (m) => { run.msg = m; run.msgT = state.t; };
+// 画面の上に、目立つ知らせを出す(突発イベント・お客さんが帰った・営業の段階)
+let alertT = -1e9;
+function alertMsg(m, kind = 'warn') {
+  const el = $('alert'); el.textContent = m; el.className = kind; alertT = performance.now();
+}
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
 
 // お盆の物が、どこへ行くものか
 const toH = (i) => (i.table && !i.cold) || (i.kind === 'salad' && i.clean);
@@ -180,10 +192,12 @@ function hallPlan(from) {
   const L = trayItems();
   const carried = [...new Set(L.filter((i) => i.table && !i.cold).map((i) => i.table))];
   const salad = L.some((i) => i.kind === 'salad' && i.clean);
-  const extra = [...new Set([...rest.coldTables(), ...rest.dirtyTables()])].filter((id) => !carried.includes(id));
+  const extra = [...new Set([...rest.coldTables(), ...blockedTables(), ...rest.dirtyTables()])].filter((id) => !carried.includes(id));
   const room = Math.max(0, 7 - carried.length - (salad ? 1 : 0));
   return orderStops([...carried, ...extra.slice(0, room), ...(salad ? ['S'] : [])], from);
 }
+// お客さんが帰って、汚れたまま空いている席(片づけないと、次のお客さんが座れない)
+const blockedTables = () => rest.tables.filter((t) => t.phase === 'empty' && rest.dirtyOf(t) > 0).map((t) => t.id);
 function feasible(d) {
   const here = placeOf(run.at);
   if (d === here) return false;
@@ -196,6 +210,7 @@ function autoPick() {
   const n = (f) => L.filter(f).length;
   const sc = { K: 3 * n(toK), H: 3 * n(toH) + rest.dirtyTables().length + 1.5 * rest.coldTables().length, W: 3 * n(toW) };
   sc.K += 0.7 * rest.readyCount();
+  if (rest.lobby.length) sc.H += 2.5 * blockedTables().length; // 入口で待っているお客さんがいる: 席を片づけに行く
   sc.W += 0.3 * (w.clean + 1.5 * w.cleanK + 0.5 * w.cleanS) + 0.5 * rest.cookDirty;
   if (here === 'K') { sc.H += 2 * Math.min(rest.readyCount(), LOAD_MAX); sc.W += 1.5 * Math.min(rest.cookDirty, COOK_TAKE); sc.K = 0; }
   if (here === 'W') { sc.H += w.cleanS > 0 ? (rest.bar < 10 || rest.saladWaiting() > 0 ? 4 : 2) : 0; sc.K += (w.clean > 0 ? (rest.stock < 4 ? 3 : 1) : 0) + (w.cleanK > 0 ? (rest.cookClean < 3 ? 3 : 1) : 0); sc.W = 0; }
@@ -339,12 +354,20 @@ $('showgauge').addEventListener('change', (e) => { $('gaugebox').style.display =
 
 function reset() {
   for (const it of state.items) { it.mesh.parent && it.mesh.parent.remove(it.mesh); it.mark && it.mark.parent && it.mark.parent.remove(it.mark); }
-  state.gameId++; state.items = []; state.t = 0; state.served = 0; state.bussed = 0; state.judge = new Judge(); state.phase = 'play'; runReset(); rig.position.set(NODES.K[0], 0, NODES.K[1]); rig.rotation.y = walker.ry;
+  state.gameId++; state.items = []; state.t = 0; state.served = 0; state.bussed = 0; state.judge = new Judge(); state.graceT = 0; state.phase = 'play'; runReset(); rig.position.set(NODES.K[0], 0, NODES.K[1]); rig.rotation.y = walker.ry;
   setP(0, 0); $('center').classList.add('hidden');
+  alertMsg(`${STAGES[stageIdx].name}: 開店しました! いらっしゃいませ`, 'info'); playServe();
 }
 const bgm = new Bgm();
 $('bgmon').addEventListener('change', (e) => { bgm.setOn(e.target.checked); });
 $('bgmvol').addEventListener('input', (e) => { bgm.setVolume(e.target.value / 100); });
+// ステージの選択(説明は STAGES から作る)
+$('stagesel').innerHTML = STAGES.map((st, i) => {
+  const L = st.limits, min = Math.round((st.open + st.business + st.closing) / 60);
+  return `<label><input type="radio" name="stage" value="${i}"${i === stageIdx ? ' checked' : ''}>${st.id}. ${st.name}<small>${min}分 ・ 落下${L.drop} 冷め${L.cold} 帰宅${L.walkout}人</small></label>`;
+}).join('');
+for (const r of document.querySelectorAll('input[name=stage]')) r.addEventListener('change', () => { if (r.checked) stageIdx = Number(r.value); });
+function selectStage(i) { stageIdx = i; for (const r of document.querySelectorAll('input[name=stage]')) r.checked = Number(r.value) === i; }
 $('start').addEventListener('click', () => {
   initAudio();
   if (inputMode === 'tray') {
@@ -360,7 +383,7 @@ function updateItems(dt) {
     const age = state.t - it.t0;
     if (it.state === 'marker') {
       it.mark.material.opacity = 0.35 + 0.65 * Math.abs(Math.sin(age * Math.PI * 3));
-      if (age >= MARKER_SEC) { it.state = 'falling'; it.t1 = state.t; it.mesh.visible = true; }
+      if (age >= it.markSec) { it.state = 'falling'; it.t1 = state.t; it.mesh.visible = true; }
     }
     if (it.state === 'falling') {
       const k = Math.min(1, (state.t - it.t1) / FALL_SEC);
@@ -381,36 +404,105 @@ function updateItems(dt) {
   state.items = state.items.filter((i) => i.state !== 'gone');
 }
 
-function endCold() {
-  bgm.running = false; bgm.stop();
-  state.phase = 'over'; playBreak();
-  $('title').textContent = 'ゲームオーバー';
-  $('msg').innerHTML = `冷めた料理を ${COLD_LIMIT} 回、お客さんに食べさせてしまいました。ペレットが冷めたら、キッチンで交換しましょう。<br>生き残った時間: ${state.t.toFixed(1)} 秒 / 提供 ${state.served} / 下膳 ${state.bussed}`;
-  $('start').textContent = 'もう一度';
+const stats = () => `提供 ${state.served} / 下膳 ${state.bussed} / 来店 ${biz.arrived} 組 / 帰宅 ${rest.walkouts} 人`;
+function showCard(title, html, button) {
+  $('title').textContent = title; $('msg').innerHTML = html; $('start').textContent = button;
   $('center').classList.remove('hidden');
 }
-
-function startFalling(G) {
+// ゲームオーバー(皿を落とした以外: 冷めた料理・帰宅)
+function endGame(reason) {
   bgm.running = false; bgm.stop();
+  state.phase = 'over'; playBreak();
+  const L = biz.s.limits;
+  const why = reason === 'cold' ? `冷めた料理を ${L.cold} 回、お客さんに食べさせてしまいました。ペレットが冷めたら、キッチンで交換しましょう。`
+    : `席が空かずに、${rest.walkouts} 人のお客さんが帰ってしまいました(${L.walkout} 人まで)。食べ終わったテーブルは、早めに片づけましょう。`;
+  showCard('ゲームオーバー', `${why}<br>営業の残り: ${fmtLeft(biz.left)} / ${stats()}`, 'もう一度');
+}
+// 閉店まで、ゲームオーバーにならなかった
+function endClear() {
+  bgm.running = false; bgm.stop();
+  state.phase = 'over'; playServe(); tone(1320, 0.3, 'sine', 0.15, 0.25);
+  const next = stageIdx + 1 < STAGES.length;
+  showCard(`閉店! ${biz.s.name} クリア`,
+    `${fmtClock(biz.clock())} に閉店しました。お疲れさまでした。<br>${stats()}<br>皿を落とした ${biz.drops} 回 / 冷めた料理 ${rest.colds} 回`,
+    next ? '次のステージへ' : 'もう一度');
+  if (next) selectStage(stageIdx + 1);
+}
+
+// 落とした物の後始末: 料理は作り直し、割れた・汚れた物は洗い場へ(店の数は変わらない)
+function loseItem(it) {
+  if (it.kind === 'meal' && it.table) { if (it.cold || it.swap) rest.dropCold(it.table); else { rest.dropDirty(1); rest.requeue(it.table); } }
+  else if (it.kind === 'cupWater' && it.table) rest.requeue(it.table);
+  else if (it.kind === 'plates') rest.dropDirty(it.n);
+  else if (it.kind === 'salad') rest.dropDirtyS(it.n);
+  else if (it.kind === 'cook') rest.dropCook(it.n || 1);
+}
+
+// お盆の物が落ちる。規定の回数に達したらゲームオーバー、そうでなければ、お盆を空にして続ける
+function startFalling(G) {
+  biz.drop();
+  const final = biz.overReason(rest) === 'drop';
+  if (final) { bgm.running = false; bgm.stop(); }
   state.phase = 'falling'; state.overAt = state.t; state.broke = false;
   const gid = state.gameId;
   for (const it of state.items) {
     if (it.mark) it.mark.visible = false;
-    if (it.state === 'marker' || it.state === 'falling' || it.state === 'gone') { it.mesh.visible = false; it.slide = null; continue; }
+    if (it.state !== 'leaving') loseItem(it);
+    if (it.state === 'marker' || it.state === 'falling' || it.state === 'gone' || it.state === 'leaving') { it.mesh.visible = false; it.slide = null; continue; }
     // お盆の面(お盆の座標)の上を、傾きに沿って滑る。縁を越えたら、そのまま落ちる
     it.slide = { vx: 0, vz: 0, free: false };
     it.spin = new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5).multiplyScalar(3);
   }
   state.slideG = { x: G.x, z: G.z };
-  setTimeout(() => { if (gid === state.gameId && !state.broke) { state.broke = true; playBreak(); } }, 2200);
+  const how = state.judge.over === 'instant' ? 'お盆が大きく傾いて' : '危険な傾きが2秒続いて';
+  setTimeout(() => { if (gid === state.gameId && !state.broke) { state.broke = true; playBreak(); } }, 1500);
   setTimeout(() => {
     if (gid !== state.gameId) return;
-    state.phase = 'over';
-    $('title').textContent = 'ゲームオーバー';
-    $('msg').innerHTML = `${state.judge.over === 'instant' ? 'お盆が大きく傾いて、お皿が落ちました。' : '危険な傾きが2秒続いて、お皿が落ちました。'}<br>生き残った時間: ${state.t.toFixed(1)} 秒 / 提供 ${state.served} / 下膳 ${state.bussed}`;
-    $('start').textContent = 'もう一度';
-    $('center').classList.remove('hidden');
-  }, 2600);
+    if (final) {
+      state.phase = 'over';
+      showCard('ゲームオーバー', `${how}、お皿を落としました(${biz.drops} 回目。${biz.s.limits.drop} 回でゲームオーバー)。<br>営業の残り: ${fmtLeft(biz.left)} / ${stats()}`, 'もう一度');
+      return;
+    }
+    // 続ける: 落ちた物を片づけ、少しの間(立て直し)は傾きで落ちない
+    for (const it of state.items) { it.mesh.parent && it.mesh.parent.remove(it.mesh); it.mark && it.mark.parent && it.mark.parent.remove(it.mark); }
+    state.items = []; state.judge = new Judge(); state.slideG = null; state.graceT = GRACE_SEC; state.phase = 'play';
+    alertMsg(`${how}、お皿を落としました(${biz.drops}/${biz.s.limits.drop})。料理は作り直しです`, 'bad');
+  }, final ? 2600 : 2000);
+}
+const GRACE_SEC = 1.5; // 落としたあと、傾きで落ちない時間(秒)
+
+// ---- 突発イベント ----
+// ホールにいる(テーブルにいる、ホールを歩いている)ときだけ起きる
+const inHall = () => placeOf(run.mode === 'walk' ? run.to : run.at) === 'H';
+function tryEvent(type) {
+  if (!inHall()) return false;
+  if (type === 'put') { // お客さんが、空いた食器を勝手にお盆に載せてくる(汚れ物。洗い場へ)
+    if (trayCount() >= MAX_ITEMS) return false;
+    const occ = rest.occupied(); if (!occ.length) return false;
+    const src = rest.tables.filter((t) => t.dirty.s > 0);
+    let spec, undo = () => {}, who;
+    if (src.length && Math.random() < 0.6) {
+      const tb = pick(src), n = Math.min(2, tb.dirty.s); who = tb.id;
+      rest.takeDirty(tb.id, 0, 0, n); undo = () => { tb.dirty.s += n; };
+      spec = { kind: 'salad', n, dirty: true };
+    } else { who = pick(occ).id; spec = { kind: 'cupEmpty', dirty: true }; }
+    if (!spawnItem({ ...spec, stray: true }, { markSec: 0.5, color: 0x8a3cc8 })) { undo(); return false; }
+    alertMsg(`T${who} のお客さんが、空いた${spec.kind === 'salad' ? 'サラダ皿' : 'コップ'}を勝手にお盆に載せてきた!`);
+    return true;
+  }
+  // お客さんが、お盆から料理・飲み物を勝手に取っていく(ほかのテーブルの物なら、作り直し)
+  const cand = landed().filter((i) => i.table && !i.cold && !i.swap);
+  const takers = rest.tables.filter((t) => t.phase === 'wait' || t.phase === 'eat');
+  if (!cand.length || !takers.length) return false;
+  const it = pick(cand), tb = pick(takers), what = it.kind === 'meal' ? '料理' : '飲み物';
+  if (tb.id === it.table) {
+    leave(it, () => { rest.serve(tb.id); state.served++; });
+    alertMsg(`T${tb.id} のお客さんが、待ちきれずに自分の${what}をお盆から取っていった!`);
+  } else {
+    leave(it, () => { if (it.kind === 'meal') tb.dirty.p++; else tb.dirty.c++; rest.requeue(it.table); });
+    alertMsg(`T${tb.id} のお客さんが、T${it.table} の${what}を勝手に取っていった!(作り直し)`);
+  }
+  return true;
 }
 
 function updateFalling(dt) {
@@ -462,7 +554,16 @@ function frame(now) {
   const frozen = state.phase === 'play' && (trayHold || (manualRoute && run.mode === 'work' && run.step === 'choose'));
   if (state.phase === 'play') {
     if (frozen) { if (!trayHold) chooseTick(dt); } // 行き先を選ぶ間は、ゲームの時間を止める
-    else { state.t += dt; rest.update(dt); updateRun(dt); updateItems(dt); }
+    else {
+      state.t += dt;
+      for (const p of biz.update(dt, rest)) {
+        if (p === 'business') alertMsg('営業中: お客さんが増えてきました', 'info');
+        else if (p === 'closing') alertMsg('ラストオーダー! もう新しいお客さんは来ません', 'info');
+      }
+      rest.update(dt); updateRun(dt); updateItems(dt);
+      const ev = biz.dueEvent(); if (ev && tryEvent(ev)) biz.fired();
+      for (const e of rest.log.splice(0)) if (e.type === 'walkout') alertMsg(`席が空かず、${e.n} 人のお客さんが帰ってしまいました(帰宅 ${rest.walkouts}/${biz.s.limits.walkout} 人)`, 'bad');
+    }
   }
   R = loadAngle(state.items.filter((i) => i.state === 'landed' || i.state === 'leaving'));
   if (window.__autoBalance && state.phase === 'play') setP(R.x, R.z); // テスト用: 荷重を自動で打ち消す
@@ -470,9 +571,12 @@ function frame(now) {
   G = tilt(R, state.P);
   if (state.phase === 'play') {
     // お盆のときは、30ms の間の最小・最大から、一瞬の傾きも判定に使う
-    const over = frozen ? false : state.judge.step(G, dt, trayPk ? peakTilt(R, trayPk) : undefined);
+    if (!frozen && state.graceT > 0) state.graceT -= dt; // 落としたあとの立て直し
+    const over = frozen || state.graceT > 0 ? false : state.judge.step(G, dt, trayPk ? peakTilt(R, trayPk) : undefined);
+    const why = biz.overReason(rest);
     if (over) startFalling(G);
-    else if (rest.colds >= COLD_LIMIT) endCold();
+    else if (why === 'cold' || why === 'walkout') endGame(why);
+    else if (biz.phase === 'closed') endClear();
   }
 
   rig.position.set(walker.x, 0, walker.z); rig.rotation.y = walker.ry;
@@ -495,8 +599,14 @@ function frame(now) {
 // ---------- 画面の表示(2D) ----------
 function drawHud(R, G) {
   const m = mag(G);
-  $('time').textContent = `${state.t.toFixed(1)} 秒`;
-  $('served').textContent = `提供 ${state.served} / 下膳 ${state.bussed} / 冷め ${rest.colds}/${COLD_LIMIT}`;
+  const L = biz.s.limits;
+  const tm = `${fmtClock(biz.clock())} ${PHASE_LABEL[biz.phase]}・残り ${fmtLeft(biz.left)}`;
+  if ($('time').textContent !== tm) $('time').textContent = tm;
+  $('time').classList.toggle('last', biz.left <= 30);
+  const cnt = (n, lim, u = '') => `<b class="${n >= lim - 1 ? 'near' : ''}">${n}/${lim}${u}</b>`;
+  const sv = `落とした ${cnt(biz.drops, L.drop)} ・ 冷め ${cnt(rest.colds, L.cold)} ・ 帰宅 ${cnt(rest.walkouts, L.walkout, '人')}<br><small>提供 ${state.served} ・ 下膳 ${state.bussed} ・ 待ち ${rest.lobby.length} 組</small>`;
+  if ($('served').innerHTML !== sv) $('served').innerHTML = sv;
+  $('alert').classList.toggle('hidden', performance.now() - alertT > 3500);
   drawDest();
   $('pxv').textContent = `${state.P.x.toFixed(1)}°`; $('pzv').textContent = `${state.P.z.toFixed(1)}°`;
   const fill = $('barfill'), fill2 = $('barfill2');
@@ -571,6 +681,7 @@ function drawRestaurantMap() {
   g.fillStyle = '#7a5a3a'; g.fillRect(X(-13), Z(-8), 9 * sc, 1.2 * sc); g.fillRect(X(-2), Z(-8), 9 * sc, 1.2 * sc); // カウンター
   g.fillStyle = '#5b8a4a'; g.fillRect(X(SALAD.x - SALAD.w / 2), Z(SALAD.z - SALAD.d / 2), SALAD.w * sc, SALAD.d * sc); // サラダバー
   g.fillStyle = '#b8412e'; g.fillRect(X(-1.7), Z(13.4), 3.4 * sc, 0.6 * sc); // 入口
+  if (rest.lobby.length) { g.fillStyle = '#b8412e'; g.font = `bold ${1.4 * sc}px sans-serif`; g.textAlign = 'center'; g.fillText(`待ち ${rest.lobby.length}組`, X(5), Z(12.6)); }
   g.fillStyle = '#555'; g.font = `bold ${1.9 * sc}px sans-serif`; g.textAlign = 'center';
   g.fillText('キッチン', X(-11), Z(-11)); g.fillText('洗い場', X(3), Z(-11));
   g.fillStyle = '#fff'; g.font = `bold ${1.3 * sc}px sans-serif`; g.fillText(`サラダ ${rest.bar}`, X(SALAD.x), Z(SALAD.z) + 0.45 * sc);
@@ -578,7 +689,7 @@ function drawRestaurantMap() {
   const target = run.mode === 'walk' ? run.to : null;
   for (const t of TABLES) {
     const tb = rest.byId(t.id), carried = carriedTables.has(t.id), isTarget = target === 't' + t.id;
-    g.fillStyle = carried ? '#e0a23a' : tb.phase === 'wait' ? '#f3d9a0' : '#b98552'; g.strokeStyle = isTarget ? '#c2352b' : '#6f4a2a'; g.lineWidth = isTarget ? 3 : 1;
+    g.fillStyle = carried ? '#e0a23a' : tb.phase === 'wait' ? '#f3d9a0' : tb.phase === 'empty' ? '#e6dccb' : '#b98552'; g.strokeStyle = isTarget ? '#c2352b' : '#6f4a2a'; g.lineWidth = isTarget ? 3 : 1;
     g.fillRect(X(t.x) - 2.2 * sc, Z(t.z) - 1.3 * sc, 4.4 * sc, 2.6 * sc); g.strokeRect(X(t.x) - 2.2 * sc, Z(t.z) - 1.3 * sc, 4.4 * sc, 2.6 * sc);
     g.fillStyle = '#2b2118'; g.font = `bold ${2.4 * sc}px sans-serif`; g.fillText(String(t.id), X(t.x), Z(t.z) + 0.85 * sc);
     const dirty = rest.dirtyOf(tb);
@@ -779,6 +890,6 @@ if (MOCK) setInputMode('tray');
 
 window.__tray = { tray: trayDev, calib, axisCfg, calibrate, setInputMode, get mode() { return inputMode; }, get needCalib() { return needCalib; } };
 if (MOCK) window.__simTray = trayDev; // テスト用: drop(ms) / spike(x, z, ms) / setTarget(x, z)
-window.__game = { state, reset, setP, run, walker, rig, rest, camera };
+window.__game = { state, reset, setP, run, walker, rig, rest, camera, tryEvent, selectStage, get biz() { return biz; } };
 window.__bgm = bgm; // テスト用
 requestAnimationFrame(frame);
