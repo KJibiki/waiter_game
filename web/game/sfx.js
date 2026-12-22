@@ -74,6 +74,12 @@ export function createSfx(ctx, getLevel = () => 1) {
     voice({ t, freq: freq * 0.5, to: freq * 0.4, glide: 0.2, vol: vol * 0.6, dur: dur * 1.3, wet });
     hiss({ t, dur: 0.05, vol: vol * 0.4, type: 'lowpass', freq: 1200, wet: 0.1 });
   }
+  // マリンバ(木の板: 基音 + 4倍音がすぐ消える。たたく音を少し)
+  function marimba(t, freq, vol) {
+    voice({ t, freq, type: 'sine', vol, a: 0.003, dur: 0.35, wet: 0.2 });
+    voice({ t, freq: freq * 4, type: 'sine', vol: vol * 0.35, a: 0.002, dur: 0.06, wet: 0.1 });
+    hiss({ t, dur: 0.015, vol: vol * 0.3, type: 'bandpass', freq: freq * 3, q: 4, wet: 0.05 });
+  }
   // 拍子木(カン!)
   function clack({ t = now(), vol = 0.4 }) {
     hiss({ t, dur: 0.05, vol, type: 'bandpass', freq: 2600, q: 8, wet: 0.35 });
@@ -116,6 +122,20 @@ export function createSfx(ctx, getLevel = () => 1) {
     doorbell: play(() => { const t = now(); [[f('A5') * 2, 0], [f('E5') * 2, 0.13], [f('A5') * 2, 0.32], [f('E5') * 2, 0.42]].forEach(([fr, d], i) => bell({ t: t + d, freq: fr, ratio: 2.41, index: 2.2, vol: i < 2 ? 0.11 : 0.06, dur: 0.9, wet: 0.4 })); hiss({ t, dur: 0.15, vol: 0.06, freq: 3000, q: 1, wet: 0.2 }); }),
     // 営業開始: 拍子木(カン、カン、カカカカッ)と、太鼓
     open: play(() => { const t = now(); [0, 0.45, 0.8, 0.9, 0.98, 1.04, 1.09].forEach((d, i) => clack({ t: t + d, vol: i < 2 ? 0.45 : 0.3 })); taiko({ t: t + 1.25, freq: 95, vol: 0.6, dur: 0.7 }); }),
+    // 画面の操作(カチッではなく、木の打楽器と、店のベル)
+    // 選ぶ: マリンバのような木の音が、2つ上がる(ポコポン)
+    uiTap: play(() => { const t = now(); marimba(t, f('G4'), 0.22); marimba(t + 0.07, f('D5'), 0.2); }),
+    // もどる: 2つ下がる
+    uiBack: play(() => { const t = now(); marimba(t, f('D5'), 0.18); marimba(t + 0.07, f('G4'), 0.16); }),
+    // カードに乗る: ごく小さく、木の音1つ(高さは i で変える)
+    uiHover: (i = 0) => play(() => marimba(now(), NOTE(N.C5 + [0, 2, 4, 7, 9][i % 5]), 0.07))(),
+    // ステージを決める: 店のカウンターベル「チーン」と、鉄板の「ジュワッ」
+    uiStart: play(() => {
+      const t = now();
+      bell({ t, freq: 2093, ratio: 2.76, index: 1.2, vol: 0.16, dur: 1.6, wet: 0.35 }); bell({ t, freq: 2093 * 1.5, ratio: 2.76, index: 0.6, vol: 0.05, dur: 1.1, wet: 0.35 });
+      hiss({ t: t + 0.05, dur: 0.9, vol: 0.12, type: 'highpass', freq: 3800, a: 0.03, wet: 0.08, curve: 'lin' });
+      for (let i = 0; i < 14; i++) hiss({ t: t + 0.06 + Math.random() * 0.7, dur: 0.012, vol: 0.06 + Math.random() * 0.06, type: 'bandpass', freq: 3000 + Math.random() * 4000, q: 3, wet: 0.05 }); // はぜる音
+    }),
     // 看板が裏返る: 木の板がくるっと回って、鎖が鳴る
     flip: play(() => { const t = now(); hiss({ t, dur: 0.25, vol: 0.12, freq: 900, to: 2400, q: 2, a: 0.05, wet: 0.1 }); clack({ t: t + 0.32, vol: 0.3 }); for (let i = 0; i < 3; i++) bell({ t: t + 0.05 + i * 0.07, freq: 3200 + i * 450, ratio: 1.41, index: 0.8, vol: 0.03, dur: 0.12, wet: 0.2 }); }),
     // いらっしゃいませ: ドアベルと、琴の上がる音

@@ -3,9 +3,10 @@ import { MASS, X0, DANGER_MIN, DEAD, DANGER_SEC, WEIGHT_RAMP, itemMass, ease, lo
 import { WALK_SPEED, WALK_ACC, ROOM, NODES, TABLES, STOPS, ZONES, FLOOR_Y, SALAD, BAR_SEAT, routeBetween, orderStops, placeOf, Walker, yawOf, setLayout, layoutName, tableName } from './stage.js';
 import { RestaurantView } from './stage3d.js';
 import { Restaurant } from './restaurant.js';
-import { Business, STAGES, PHASE_LABEL, TILT, GROUP_W, LOSS_LABEL, countLoss, scoreOf, fmtClock, fmtLeft } from './business.js';
+import { Business, STAGES, PHASE_LABEL, TILT, LOSS_LABEL, countLoss, scoreOf, fmtClock, fmtLeft } from './business.js';
 import { makeItemMesh } from './props.js';
 import { Bgm } from './bgm.js';
+import { MenuBgm } from './menubgm.js';
 import * as fx from './fx.js';
 import { createSfx } from './sfx.js';
 import * as lines from './lines.js';
@@ -428,11 +429,30 @@ function applyView() {
   $('stickhelp').classList.toggle('hidden', inputMode === 'tray');
 }
 const bgm = new Bgm();
+// タイトル・ステージ選択・遊び方の BGM(プレイ中とは別の曲)。ブラウザは、最初にクリックかキーを押すまで音を出せない
+const menuBgm = new MenuBgm(); menuBgm.wanted = true; // 最初はタイトル画面
+function menuMusic(want) {
+  menuBgm.wanted = want;
+  if (want && actx && actx.state !== 'closed' && settings.bgmOn) menuBgm.start(actx); else if (!want) menuBgm.stop();
+}
+const firstGesture = () => { initAudio(); if (menuBgm.wanted) menuMusic(true); };
+window.addEventListener('pointerdown', firstGesture, { capture: true });
+window.addEventListener('keydown', firstGesture, { capture: true });
 function applySound() {
   sfxLevel = settings.sfxOn ? settings.sfxVol / 100 : 0;
-  bgm.setVolume(settings.bgmVol / 100);
+  bgm.setVolume(settings.bgmVol / 100); menuBgm.setVolume(settings.bgmVol / 100);
   if (bgm.on !== settings.bgmOn) bgm.setOn(settings.bgmOn);
+  if (menuBgm.on !== settings.bgmOn) menuBgm.setOn(settings.bgmOn, actx);
 }
+// ボタンの音: 進む = ポコポン、もどる = ポンポコ、ゲームが始まる = カウンターベルと鉄板の音
+const BACK_BTNS = new Set(['btn-stage-back', 'btn-howto-back', 'btn-title', 'btn-stages', 'btn-close', 'btn-quit']);
+const START_BTNS = new Set(['btn-next', 'btn-retry']);
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b || b.disabled) return;
+  if (b.classList.contains('stage-card') || START_BTNS.has(b.id)) sfx.uiStart();
+  else if (BACK_BTNS.has(b.id)) sfx.uiBack();
+  else sfx.uiTap();
+}, true);
 const SWITCHES = [['showgauge', 'showGauge', applyView], ['showmap', 'showMap', applyView], ['showstick', 'showStick', applyView], ['showrmap', 'showRmap', applyView],
   ['showdebug', 'showDebug', applyView], ['bgmon', 'bgmOn', applySound], ['sfxon', 'sfxOn', applySound], ['manualroute', 'manualRoute', () => setManualRoute(settings.manualRoute)]];
 for (const [id, key, fn] of SWITCHES) {
@@ -463,21 +483,24 @@ function clearTray() {
 const SCREENS = ['title', 'stage', 'howto', 'result'];
 function showScreen(name) {
   for (const n of SCREENS) $(`screen-${n}`).classList.toggle('hidden', n !== name);
+  menuMusic(['title', 'stage', 'howto'].includes(name));
   $('hud').classList.toggle('hidden', state.phase === 'ready');
   if (name === 'stage') buildStages();
 }
 function selectStage(i) { stageIdx = Math.max(0, Math.min(STAGES.length - 1, i)); }
-const EVENT_LABEL = (every) => (every >= 50 ? '少なめ' : every >= 35 ? 'ふつう' : '多め');
 function buildStages() {
   $('stage-list').innerHTML = STAGES.map((st, i) => {
     const L = st.limits, min = Math.round((st.open + st.business + st.closing) / 60);
     return `<button class="stage-card" data-i="${i}">${cleared.includes(st.id) ? '<span class="star">クリア</span>' : ''}
       <div class="no">STAGE ${st.id}${st.tutorial ? '・練習' : ''}</div><h3>${st.name}</h3>
-      <div class="meta">${st.clock[0]}〜${st.clock[1]}(${min}分)<br>お客さん: 1組 ${Math.max(...(st.groups || GROUP_W).map(([n]) => n))}人まで・突発イベント: ${EVENT_LABEL(st.event.every)}${st.tilt ? `<br>傾きの判定がゆるい(${st.tilt.danger}° / ${st.tilt.dead}°)` : ''}</div>
+      <div class="meta">${st.clock[0]}〜${st.clock[1]}・${min}分</div>
       <div class="lim"><span>落とす ${L.drop}回まで</span>${st.foodOut ? '<span class="ng">料理を落としたら即アウト</span>' : ''}</div>
       ${best[st.id] ? `<div class="stars">${'★'.repeat(best[st.id].stars)}<i>${'★'.repeat(3 - best[st.id].stars)}</i><small>ベスト ${best[st.id].score.toLocaleString()}</small></div>` : ''}</button>`;
   }).join('');
-  for (const b of document.querySelectorAll('.stage-card')) b.addEventListener('click', () => startStage(Number(b.dataset.i)));
+  for (const b of document.querySelectorAll('.stage-card')) {
+    b.addEventListener('click', () => startStage(Number(b.dataset.i)));
+    b.addEventListener('mouseenter', () => sfx.uiHover(Number(b.dataset.i)));
+  }
   updateStageWarn();
 }
 const updateStageWarn = () => $('stage-warn').classList.toggle('hidden', !(inputMode === 'tray' && trayDev.state !== 'connected'));
@@ -1290,6 +1313,6 @@ applySound();
 
 window.__tray = { tray: trayDev, calib, axisCfg, calibrate, setInputMode, get mode() { return inputMode; }, get needCalib() { return needCalib; } };
 if (MOCK) window.__simTray = trayDev; // テスト用: drop(ms) / spike(x, z, ms) / setTarget(x, z)
-window.__game = { state, sfx, reset, setP, run, walker, rig, rest, camera, tryEvent, selectStage, startStage, toTitle, openSettings, closeSettings, settings, get biz() { return biz; }, get paused() { return paused; } };
+window.__game = { state, sfx, menuBgm, reset, setP, run, walker, rig, rest, camera, tryEvent, selectStage, startStage, toTitle, openSettings, closeSettings, settings, get biz() { return biz; }, get paused() { return paused; } };
 window.__bgm = bgm; // テスト用
 requestAnimationFrame(frame);

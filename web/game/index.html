@@ -48,17 +48,17 @@
   #title-status { margin-top:26px; color:#fff; font-size:14px; display:flex; gap:8px; align-items:center; text-shadow:0 1px 3px #000a; }
   #title-foot { position:absolute; bottom:14px; color:#ffffffaa; font-size:12px; }
 
-  #screen-stage .panel { width:min(860px, 94vw); }
-  #screen-stage h2, #screen-result h2 { margin:0 0 18px; font-size:26px; }
-  #stage-list { display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:16px; margin-bottom:20px; }
-  .stage-card { position:relative; text-align:left; border:2px solid var(--line); border-radius:18px; background:#fff; padding:16px 18px; transition:transform .1s, border-color .1s; }
+  #screen-stage .panel { width:min(980px, 95vw); }
+  #screen-stage h2, #screen-result h2 { margin:0 0 18px; font-size:32px; }
+  #stage-list { display:grid; grid-template-columns:repeat(auto-fit, minmax(270px, 1fr)); gap:18px; margin-bottom:20px; }
+  .stage-card { position:relative; text-align:left; border:2px solid var(--line); border-radius:18px; background:#fff; padding:20px 22px; transition:transform .1s, border-color .1s; }
   .stage-card:hover { transform:translateY(-3px); border-color:var(--accent); }
-  .stage-card .no { font-size:13px; font-weight:700; color:var(--accent); }
-  .stage-card h3 { margin:2px 0 6px; font-size:21px; }
-  .stage-card .meta { font-size:13px; color:var(--sub); line-height:1.7; }
-  .stage-card .lim { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
-  .stage-card .lim span { font-size:12px; background:#f4ece0; border-radius:8px; padding:2px 8px; }
-  .stage-card .star { position:absolute; right:14px; top:12px; font-size:12px; font-weight:700; color:#fff; background:var(--ok); border-radius:10px; padding:2px 8px; }
+  .stage-card .no { font-size:16px; font-weight:700; color:var(--accent); }
+  .stage-card h3 { margin:4px 0 8px; font-size:28px; }
+  .stage-card .meta { font-size:18px; color:var(--sub); line-height:1.6; font-weight:700; }
+  .stage-card .lim { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  .stage-card .lim span { font-size:16px; background:#f4ece0; border-radius:10px; padding:4px 12px; font-weight:700; }
+  .stage-card .star { position:absolute; right:16px; top:16px; font-size:15px; font-weight:700; color:#fff; background:var(--ok); border-radius:10px; padding:2px 8px; }
   #stage-warn { background:#fff3e0; border:1px solid #f0c58a; border-radius:12px; padding:10px 14px; margin-bottom:16px; font-size:14px; display:flex; gap:10px; align-items:center; justify-content:center; flex-wrap:wrap; }
   .row-btns { display:flex; gap:12px; justify-content:center; flex-wrap:wrap; }
 
@@ -220,9 +220,9 @@
   #result-score small { display:block; font-size:12px; color:var(--sub); font-weight:700; }
   #result-score b { font-size:40px; font-weight:900; font-variant-numeric:tabular-nums; color:var(--accent); }
   #result-score em { display:block; font-style:normal; font-size:12px; font-weight:800; color:var(--ok); min-height:1.3em; }
-  .stage-card .stars { color:#f5b301; font-size:15px; letter-spacing:1px; margin-top:6px; text-shadow:0 1px 0 #b07800; }
+  .stage-card .stars { color:#f5b301; font-size:22px; letter-spacing:1px; margin-top:6px; text-shadow:0 1px 0 #b07800; }
   .stage-card .stars i { font-style:normal; color:#e2d8c2; text-shadow:none; }
-  .stage-card .stars small { color:var(--sub); font-size:11px; letter-spacing:0; margin-left:6px; text-shadow:none; }
+  .stage-card .stars small { color:var(--sub); font-size:15px; letter-spacing:0; margin-left:6px; text-shadow:none; }
   #hudbar { position:absolute; left:50%; top:12px; transform:translateX(-50%); width:min(320px, 24vw); padding:7px 12px; pointer-events:none; }
   #bar2 { position:relative; height:14px; border-radius:7px; background:#e8dfca; overflow:hidden; }
   #barfill2 { height:100%; width:0; background:var(--ok); }
@@ -357,7 +357,7 @@
       <h2>ステージを選ぶ</h2>
       <div id="stage-warn" class="hidden"><span>お盆がつながっていません。</span><button id="warn-settings" class="btn small">設定を開く</button><button id="warn-stick" class="btn small sub">スティックで遊ぶ</button></div>
       <div id="stage-list"></div>
-      <p class="hint" style="text-align:center">開店から閉店まで、お店を回しきればクリア。お皿を落とした回数が、ステージごとの上限に達するとゲームオーバー(肉の日は、料理を載せたまま落としたら即アウト)。</p>
+      <p class="hint" style="text-align:center; font-size:17px">閉店まで、お皿を落としすぎずにお店を回しきればクリア。</p>
       <div class="row-btns"><button id="btn-howto" class="btn sub small">遊び方</button><button id="btn-stage-back" class="btn sub small">タイトルへ</button></div>
     </div>
   </div>
