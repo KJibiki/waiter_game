@@ -7,6 +7,7 @@ import { Business, STAGES, PHASE_LABEL, TILT, GROUP_W, fmtClock, fmtLeft } from 
 import { makeItemMesh } from './props.js';
 import { Bgm } from './bgm.js';
 import * as fx from './fx.js';
+import * as lines from './lines.js';
 import { TrayController, SimTray, applyAxis, applyZero, calibStats, peakTilt, CALIB_SEC, CALIB_TRIES } from './tray.js';
 
 const $ = (id) => document.getElementById(id);
@@ -471,7 +472,7 @@ function reset() {
   state.gameId++; state.t = 0; state.served = 0; state.bussed = 0; state.judge = new Judge(lim()); state.graceT = 0; state.phase = 'play'; runReset(); rig.position.set(NODES.K[0], 0, NODES.K[1]); rig.rotation.y = walker.ry;
   setP(0, 0);
   fx.clearFx(); fx.stopConfetti(); state.peakOn = false; clearTimeout(resultTimer);
-  fx.banner('🏮', '開店!', `${STAGES[stageIdx].name}: いらっしゃいませ!`, 'good', 2.2); playChime();
+  fx.banner('🏮', '営業開始', `${STAGES[stageIdx].name}(${STAGES[stageIdx].clock.join('〜')})`, 'good', 2.2); playChime();
 }
 function clearTray() {
   for (const it of state.items) { it.mesh.parent && it.mesh.parent.remove(it.mesh); it.mark && it.mark.parent && it.mark.parent.remove(it.mark); }
@@ -546,8 +547,8 @@ function showResult(clear, title, msg, first = false) {
 function finishGame(clear, title, msg, first = false) {
   const { score, stars } = showResult(clear, title, msg, first), gid = state.gameId;
   fx.clearFx();
-  if (clear) { fx.stamp('閉店!', 'good', `${biz.s.name}・お疲れさまでした`); playFanfare(); fx.confetti(120, 'sides'); }
-  else { fx.stamp('ゲームオーバー', 'bad'); [392, 330, 262, 196].forEach((f, i) => tone(f, 0.3, 'triangle', 0.14, 0.3 + i * 0.22)); }
+  if (clear) { fx.stamp('閉店!', 'good', lines.pick(lines.CLEAR_SUB)); playFanfare(); fx.confetti(120, 'sides'); }
+  else { fx.stamp('ゲームオーバー', 'bad', lines.pick(lines.OVER_SUB[biz.overReason(rest)] || lines.OVER_SUB.drop)); [392, 330, 262, 196].forEach((f, i) => tone(f, 0.3, 'triangle', 0.14, 0.3 + i * 0.22)); }
   clearTimeout(resultTimer);
   resultTimer = setTimeout(() => {
     if (gid !== state.gameId) return;
@@ -679,7 +680,7 @@ function startFalling(G) {
   state.slideG = { x: G.x, z: G.z };
   const how = state.judge.over === 'instant' ? 'お盆が大きく傾いて' : '危険な傾きが2秒続いて';
   fx.shake(0.18, 0.7); fx.flash('#c2352b', true);
-  if (!final) fx.banner('💥', 'ガシャーン!', `${how}、お皿を落とした(${biz.drops}/${biz.s.limits.drop})`, 'bad', 2.6);
+  if (!final) fx.banner('💥', lines.pick(lines.DROP), `${lines.pick(lines.DROP_SUB)}(落とした ${biz.drops}/${biz.s.limits.drop})`, 'bad', 2.6);
   setTimeout(() => { if (gid === state.gameId && !state.broke) { state.broke = true; playBreak(); } }, 1500);
   setTimeout(() => {
     if (gid !== state.gameId) return;
@@ -691,7 +692,7 @@ function startFalling(G) {
     // 続ける: 落ちた物を片づけ、少しの間(立て直し)は傾きで落ちない
     for (const it of state.items) { it.mesh.parent && it.mesh.parent.remove(it.mesh); it.mark && it.mark.parent && it.mark.parent.remove(it.mark); }
     state.items = []; state.judge = new Judge(lim()); state.slideG = null; state.graceT = GRACE_SEC; state.phase = 'play';
-    alertMsg(`${how}、お皿を落としました(${biz.drops}/${biz.s.limits.drop})。料理は作り直しです`, 'bad'); fx.floatText('料理は作り直し', '#ffb3a8');
+    fx.floatText('作り直しだ…', '#ffb3a8');
   }, final ? 2600 : 2000);
 }
 const GRACE_SEC = 1.5; // 落としたあと、傾きで落ちない時間(秒)
@@ -727,8 +728,9 @@ function tryEvent(type) {
     }
     const what = [got.plates && `鉄板${got.plates}枚`, got.salad && `サラダ皿${got.salad}枚`, got.cupEmpty && `コップ${got.cupEmpty}つ`].filter(Boolean);
     if (!what.length) return false;
-    const who = tb.phase === 'empty' ? `通りがかりのお客さんが、${tableName(tb.id)} の` : `${tableName(tb.id)} のお客さんが、`;
-    fx.banner('📦', 'ドサッ! 突発イベント', `${who}${what.join('と')}を、まとめてお盆に載せてきた!`, 'event'); fx.flash('#a040e0'); fx.shake(0.06, 0.35); playThud();
+    const g = tb.phase === 'empty' ? { icon: '🚶', quote: lines.pick(lines.PASSERBY), who: '通りがかりの人' } : lines.guestLine('put');
+    const from = tb.phase === 'empty' ? `${g.who}が ${tableName(tb.id)} の` : `${tableName(tb.id)} の${g.who}が `;
+    fx.banner(g.icon, `「${g.quote}」`, `${from}${what.join('・')} をお盆に載せてきた`, 'event'); fx.flash('#a040e0'); fx.shake(0.06, 0.35); playThud();
     fx.floatText(`+${what.join(' +')}`, '#e8c2ff', 0.5, 0.6, 24);
     return true;
   }
@@ -747,7 +749,8 @@ function tryEvent(type) {
     for (const it of its) leave(it, () => { rest.serve(+tid); state.served++; }, 0.25); // ほぼ一瞬で、重さが抜ける
     const meals = its.filter((i) => i.kind === 'meal').length, cups = its.length - meals;
     const took = [meals && `料理${meals}皿`, cups && `飲み物${cups}杯`].filter(Boolean);
-    fx.banner('🙌', 'サッ! 突発イベント', `${tableName(+tid)} のお客さんが、待ちきれずに${took.join('と')}を${its.length > 1 ? '、いっぺんに' : ''}お盆から取っていった!`, 'event'); fx.flash('#a040e0'); playSwoosh();
+    const g = lines.guestLine('grab');
+    fx.banner(g.icon, `「${g.quote}」`, `${tableName(+tid)} の${g.who}が ${took.join('・')} を持っていった`, 'event'); fx.flash('#a040e0'); playSwoosh();
     fx.floatText(`−${took.join(' −')}`, '#ffe08a', 0.5, 0.6, 24);
     return true;
   }
@@ -756,10 +759,10 @@ function tryEvent(type) {
   const it = pick(cand), tb = pick(takers.filter((t) => t.id !== it.table).length ? takers.filter((t) => t.id !== it.table) : takers), what = it.kind === 'meal' ? '料理' : '飲み物';
   if (tb.id === it.table) {
     leave(it, () => { rest.serve(tb.id); state.served++; });
-    fx.banner('🙌', 'サッ! 突発イベント', `${tableName(tb.id)} のお客さんが、待ちきれずに自分の${what}をお盆から取っていった!`, 'event'); fx.flash('#a040e0'); playSwoosh(); fx.floatText(`−${what}`, '#ffe08a');
+    const g = lines.guestLine('grab'); fx.banner(g.icon, `「${g.quote}」`, `${tableName(tb.id)} の${g.who}が 自分の${what}を持っていった`, 'event'); fx.flash('#a040e0'); playSwoosh(); fx.floatText(`−${what}`, '#ffe08a');
   } else {
     leave(it, () => { if (it.kind === 'meal') tb.dirty.p++; else tb.dirty.c++; rest.requeue(it.table); });
-    fx.banner('😱', '取られた! 突発イベント', `${tableName(tb.id)} のお客さんが、${tableName(it.table)} の${what}を勝手に取っていった!(作り直し)`, 'event'); fx.flash('#a040e0'); playSwoosh(); fx.floatText(`−${what}(作り直し)`, '#ff9a8a');
+    const g = lines.guestLine('steal'); fx.banner(g.icon, `「${g.quote}」`, `${tableName(tb.id)} の${g.who}が ${tableName(it.table)} の${what}を持っていった(作り直し)`, 'event'); fx.flash('#a040e0'); playSwoosh(); fx.floatText(`−${what}(作り直し)`, '#ff9a8a');
   }
   return true;
 }
@@ -837,18 +840,18 @@ function step(dt) {
     else {
       state.t += dt;
       for (const p of biz.update(dt, rest)) {
-        if (p === 'business') { fx.banner('🍽️', '営業中', 'お客さんが増えてきました', 'info', 2); playChime(); }
-        else if (p === 'closing') { fx.banner('🔔', 'ラストオーダー!', 'もう新しいお客さんは来ません。残りを出しきろう', 'bad', 2.6); fx.flash('#c2352b'); [988, 784, 988, 784].forEach((f, i) => tone(f, 0.16, 'square', 0.07, i * 0.18)); }
+        if (p === 'business') { fx.banner('🙇', 'いらっしゃいませー!', 'お客さんが増えてきた', 'info', 2); playChime(); }
+        else if (p === 'closing') { fx.banner('🔔', 'ラストオーダー', lines.pick(lines.LAST_SUB), 'bad', 2.6); fx.flash('#c2352b'); [988, 784, 988, 784].forEach((f, i) => tone(f, 0.16, 'square', 0.07, i * 0.18)); }
       }
       if (inPeak() !== !!state.peakOn) { // 混む時間の始まりと終わり
         state.peakOn = inPeak();
-        if (state.peakOn) { fx.banner('🔥', '混雑タイム!', 'お客さんが次々にやって来る', 'peak', 2.4); fx.flash('#f0a830'); [523, 587, 659, 784, 880].forEach((f, i) => tone(f, 0.12, 'square', 0.06, i * 0.07)); }
-        else if (biz.phase === 'business') { fx.banner('😮‍💨', 'ピークを越えた', 'もうひと息!', 'info', 1.8); }
+        if (state.peakOn) { fx.banner('🔥', 'ピークタイム', lines.pick(lines.PEAK_SUB), 'peak', 2.4); fx.flash('#f0a830'); [523, 587, 659, 784, 880].forEach((f, i) => tone(f, 0.12, 'square', 0.06, i * 0.07)); }
+        else if (biz.phase === 'business') { fx.banner('😮‍💨', 'ピークタイム終了', lines.pick(lines.PEAK_END_SUB), 'info', 1.8); }
       }
       rest.update(dt); updateRun(dt); updateItems(dt);
       const ev = biz.dueEvent(); if (ev && tryEvent(ev)) biz.fired();
       const evs = rest.log.splice(0); view.guests(evs, rest);
-      for (const e of evs) if (e.type === 'walkout' && biz.overReason(rest) !== 'walkout') { fx.banner('😤', `${e.n}人のお客さんが帰ってしまった`, `席が空かずに帰宅 ${rest.walkouts}/${biz.s.limits.walkout} 人。食べ終わった席は早めに片づけよう`, 'bad'); fx.flash('#c2352b'); playBuzz(); }
+      for (const e of evs) if (e.type === 'walkout' && biz.overReason(rest) !== 'walkout') { const g = lines.walkoutLine(); fx.banner(g.icon, `「${g.quote}」`, `${e.n}人が帰ってしまった(帰宅 ${rest.walkouts}/${biz.s.limits.walkout} 人)`, 'bad'); fx.flash('#c2352b'); playBuzz(); }
     }
   }
   R = loadAngle(state.items.filter((i) => i.state === 'landed' || i.state === 'leaving'));
@@ -931,13 +934,13 @@ function drawStatus() {
   setText($('st-time'), fmtClock(min)); setText($('st-left'), fmtLeft(biz.left));
   setText($('st-icon'), min < 15 * 60 ? '☀️' : min < 17 * 60 ? '🌤️' : min < 18.5 * 60 ? '🌇' : '🌙');
   const ph = $('st-phase'), cls = peak ? 'peak' : biz.phase;
-  if (ph.className !== cls) { ph.className = cls; ph.textContent = peak ? '🔥 混雑タイム' : PHASE_LABEL[biz.phase]; }
+  if (ph.className !== cls) { ph.className = cls; ph.textContent = peak ? '🔥 ピークタイム' : PHASE_LABEL[biz.phase]; }
   $('status').classList.toggle('last', biz.left <= 30 && biz.phase !== 'closed');
   $('st-now').style.width = `${Math.min(100, (biz.t / biz.total) * 100)}%`;
   lifeRow('lv-drop', biz.drops, L.drop); lifeRow('lv-cold', rest.colds, L.cold); lifeRow('lv-walk', Math.min(rest.walkouts, L.walkout), L.walkout);
   // 増えたら、揺らす・弾ませる
   if (biz.drops > hudPrev.drops) replay($('lv-drop'), 'hit');
-  if (rest.colds > hudPrev.colds) { replay($('lv-cold'), 'hit'); if (state.phase === 'play') { fx.banner('🧊', '冷めた料理を出してしまった…', `冷め ${rest.colds}/${L.cold} 回。ペレットが冷めたら、早めにキッチンで交換しよう`, 'bad'); fx.flash('#3fa8e8'); playBuzz(); } }
+  if (rest.colds > hudPrev.colds) { replay($('lv-cold'), 'hit'); if (state.phase === 'play') { const g = lines.guestLine('cold'); fx.banner(g.icon, `「${g.quote}」`, `冷めた料理を食べさせてしまった(${rest.colds}/${L.cold} 回)`, 'bad'); fx.flash('#3fa8e8'); playBuzz(); } }
   if (rest.walkouts > hudPrev.walk) replay($('lv-walk'), 'hit');
   const chip = (id, v, prev) => { const b = $(id).querySelector('b'); setText(b, String(v)); if (v > prev) replay($(id), 'bump'); };
   chip('sc-served', state.served, hudPrev.served); chip('sc-bussed', state.bussed, hudPrev.bussed);
