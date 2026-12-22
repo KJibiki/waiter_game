@@ -18,6 +18,8 @@ export const CMD = { GYRO_CAL: 0x01, MODE_ACCEL: 0x02, MODE_COMP: 0x03 };
 export const LOST_MS = 300;          // 通知がこの時間来なければ「途絶」
 export const RECONNECT_MS = 1000;    // 切断のあと、再接続を試す間隔
 export const RECONNECT_TRIES = 10;   // 再接続を試す回数
+export const AUTO_MS = 3000;         // 自動接続: 未接続のあいだ、前に許可したお盆を探す間隔
+export const AUTO_TIMEOUT_MS = 6000; // 自動接続: 1回の接続を待つ時間
 
 export const CALIB_SEC = 2;          // ゼロ点補正: 集める時間
 export const CALIB_MOVE_DEG = 1.5;   // この幅を超えて動いたら、やり直し
@@ -222,6 +224,7 @@ export class TrayController extends TrayBase {
   // 切断されたら、同じ device で 1秒おきに最大10回つなぎ直す(選択画面は出さない)
   _handleDisconnect() {
     this.cmdChr = null;
+    if (this._state === 'idle' || this._state === 'connecting') return; // 接続の途中で失敗した(自動接続の打ち切りなど)
     if (this._manual) { this._stopWatch(); this._setState('idle'); return; }
     this._setState('lost');
     this._cancelRetry();
@@ -241,6 +244,42 @@ export class TrayController extends TrayBase {
   }
 
   _cancelRetry() { if (this._retry) { clearTimeout(this._retry); this._retry = null; } }
+
+  // ---- 自動接続 ----
+  // 一度選択画面で選んだお盆には、次から選択画面なしでつなげる(Chrome の getDevices が使えるとき)。
+  // 未接続のあいだ AUTO_MS ごとに試す。試している間も状態は 'idle' のまま(searching が true)。
+  static get canAuto() { return TrayController.supported && typeof navigator.bluetooth.getDevices === 'function'; }
+  get searching() { return !!this._autoTimer && this._state === 'idle'; }
+  // 前に許可したお盆があるか
+  async knownDevice() {
+    if (!TrayController.canAuto) return null;
+    try { return (await navigator.bluetooth.getDevices()).find((d) => d.name === DEVICE_NAME) || null; } catch { return null; }
+  }
+  async tryAuto() {
+    if (this._state !== 'idle' || this._autoBusy) return false;
+    this._autoBusy = true;
+    let timer = null;
+    try {
+      const dev = await this.knownDevice();
+      if (!dev || this._state !== 'idle') return false;
+      if (this.device && this.device !== dev) this.device.removeEventListener('gattserverdisconnected', this._onDisconnect);
+      if (this.device !== dev) { this.device = dev; dev.addEventListener('gattserverdisconnected', this._onDisconnect); }
+      this._manual = false;
+      // 範囲にいないと、接続がなかなか終わらないので、時間で打ち切る
+      await Promise.race([this._open(), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('timeout')), AUTO_TIMEOUT_MS); })]);
+      return true;
+    } catch {
+      if (this._state !== 'connected') { try { if (this.device && this.device.gatt.connected) this.device.gatt.disconnect(); } catch { /* 無視 */ } }
+      return false;
+    } finally { clearTimeout(timer); this._autoBusy = false; }
+  }
+  startAuto() {
+    if (this._autoTimer || !TrayController.canAuto) return false;
+    this._autoTimer = setInterval(() => this.tryAuto(), AUTO_MS);
+    this.tryAuto();
+    return true;
+  }
+  stopAuto() { if (this._autoTimer) { clearInterval(this._autoTimer); this._autoTimer = null; } }
 
   disconnect() {
     this._manual = true;
@@ -280,6 +319,11 @@ export class SimTray extends TrayBase {
     this._pending = null;
   }
   setTarget(x, z) { this.target = { x, z }; }
+  // 自動接続の模擬: startAuto で、少しして接続する
+  get searching() { return !!this._auto && this._state === 'idle'; }
+  async knownDevice() { return { name: DEVICE_NAME }; }
+  startAuto() { if (this._auto) return true; this._auto = setInterval(() => { if (this._state === 'idle') this.connect(); }, 1500); return true; }
+  stopAuto() { clearInterval(this._auto); this._auto = null; }
 
   async connect() {
     if (this._state === 'connecting' || this._state === 'connected') return;

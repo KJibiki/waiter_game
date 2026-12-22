@@ -4,162 +4,288 @@
 <meta charset="utf-8">
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ウェイター・バランスゲーム(試作)</title>
+<title>ウェイター・バランス</title>
 <style>
-  :root { --ink:#2b2118; --paper:#f6f0e2; --accent:#c8501e; --ok:#3a8d4b; --warn:#e29a1b; --ng:#c2352b; }
-  * { box-sizing: border-box; }
-  body { margin:0; font-family:"Noto Sans JP",system-ui,sans-serif; color:var(--ink); background:var(--paper); }
-  #app { display:grid; grid-template-columns: 1fr 300px; height:100vh; }
-  #stage { position:relative; min-width:0; }
+  :root {
+    --ink:#2b2118; --sub:#6a5a45; --paper:#f6f0e2; --card:#fffaf0; --line:#d9cfb8;
+    --accent:#c8501e; --accent2:#e8763a; --ok:#3a8d4b; --warn:#e29a1b; --ng:#c2352b; --info:#3a6d8d;
+    --glass:#fffaf0e6; --shadow:0 10px 34px #2b211833;
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; overflow:hidden; }
+  body { font-family:"Hiragino Maru Gothic ProN","Noto Sans JP",system-ui,sans-serif; color:var(--ink); background:#2b2118; }
+  button { font-family:inherit; cursor:pointer; }
+  .hidden { display:none !important; }
+
+  #stage { position:relative; width:100vw; height:100vh; }
   #scene { width:100%; height:100%; display:block; }
-  #side { padding:10px; overflow:auto; background:#fffaf0; border-left:1px solid #d9cfb8; display:flex; flex-direction:column; gap:6px; }
-  h1 { font-size:16px; margin:0; }
-  h2 { font-size:13px; margin:0 0 4px; color:#6a5a45; }
-  canvas.hud { width:150px; height:150px; background:#fff; border:1px solid #d9cfb8; border-radius:8px; align-self:center; }
-  .row { display:flex; align-items:center; gap:8px; font-size:13px; }
-  .row input[type=range] { flex:1; }
-  .num { font-variant-numeric:tabular-nums; min-width:56px; text-align:right; }
-  #status { font-size:12px; line-height:1.6; font-variant-numeric:tabular-nums; }
-  #bar { height:14px; border-radius:7px; background:#e8dfca; overflow:hidden; }
-  #barfill { height:100%; width:0; background:var(--ok); transition:background .1s; }
-  #hudbar { position:absolute; left:50%; top:0; transform:translateX(-50%); width:30%; max-width:420px; text-shadow:none; }
-  #time, #served { display:inline-block; min-width:9em; font-variant-numeric:tabular-nums; font-size:14px; white-space:nowrap; }
+
+  /* ---------- 共通の部品 ---------- */
+  .btn { font-size:17px; font-weight:700; padding:12px 28px; border:0; border-radius:14px; background:linear-gradient(#e2672e,#c8501e); color:#fff; box-shadow:0 4px 0 #8f3510, 0 6px 16px #0003; transition:transform .08s, box-shadow .08s; }
+  .btn:hover { filter:brightness(1.06); }
+  .btn:active { transform:translateY(3px); box-shadow:0 1px 0 #8f3510, 0 3px 8px #0003; }
+  .btn.sub { background:#fffdf6; color:var(--ink); box-shadow:0 4px 0 #c9bb9a, 0 6px 16px #0002; border:1px solid #d9cfb8; }
+  .btn.sub:active { box-shadow:0 1px 0 #c9bb9a; }
+  .btn.small { font-size:14px; padding:7px 16px; border-radius:10px; }
+  .btn:disabled { opacity:.45; cursor:default; transform:none; }
+  .pill { font-size:12px; padding:3px 10px; border-radius:10px; background:#e8dfca; white-space:nowrap; font-weight:700; }
+  .pill.connected { background:#cfe9c4; color:#1f4a1a; }
+  .pill.lost, .pill.connecting, .pill.searching { background:#fde3b0; color:#7a4a00; }
+  .hint { font-size:12px; color:var(--sub); line-height:1.6; margin:4px 0; }
+
+  /* ---------- 画面(タイトル・ステージ選択・結果) ---------- */
+  .screen { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; z-index:10;
+    background:radial-gradient(ellipse at center, #2b211833 0%, #2b2118aa 100%); }
+  .panel { background:var(--card); border-radius:22px; padding:28px 34px; box-shadow:var(--shadow); text-align:center; }
+
+  #screen-title { flex-direction:column; gap:0; }
+  .logo { text-align:center; color:#fff; text-shadow:0 3px 0 #8f3510, 0 8px 24px #0006; margin-bottom:34px; }
+  .logo .tray { font-size:64px; display:block; line-height:1; margin-bottom:6px; filter:drop-shadow(0 6px 10px #0005); }
+  .logo h1 { font-size:58px; margin:0; letter-spacing:.06em; }
+  .logo p { font-size:18px; margin:8px 0 0; font-weight:700; letter-spacing:.2em; color:#ffe2c8; }
+  .menu { display:flex; flex-direction:column; gap:14px; width:280px; }
+  .menu .btn { font-size:20px; padding:15px; }
+  #title-status { margin-top:26px; color:#fff; font-size:14px; display:flex; gap:8px; align-items:center; text-shadow:0 1px 3px #000a; }
+  #title-foot { position:absolute; bottom:14px; color:#ffffffaa; font-size:12px; }
+
+  #screen-stage .panel { width:min(860px, 94vw); }
+  #screen-stage h2, #screen-result h2 { margin:0 0 18px; font-size:26px; }
+  #stage-list { display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:16px; margin-bottom:20px; }
+  .stage-card { position:relative; text-align:left; border:2px solid var(--line); border-radius:18px; background:#fff; padding:16px 18px; transition:transform .1s, border-color .1s; }
+  .stage-card:hover { transform:translateY(-3px); border-color:var(--accent); }
+  .stage-card .no { font-size:13px; font-weight:700; color:var(--accent); }
+  .stage-card h3 { margin:2px 0 6px; font-size:21px; }
+  .stage-card .meta { font-size:13px; color:var(--sub); line-height:1.7; }
+  .stage-card .lim { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+  .stage-card .lim span { font-size:12px; background:#f4ece0; border-radius:8px; padding:2px 8px; }
+  .stage-card .star { position:absolute; right:14px; top:12px; font-size:12px; font-weight:700; color:#fff; background:var(--ok); border-radius:10px; padding:2px 8px; }
+  #stage-warn { background:#fff3e0; border:1px solid #f0c58a; border-radius:12px; padding:10px 14px; margin-bottom:16px; font-size:14px; display:flex; gap:10px; align-items:center; justify-content:center; flex-wrap:wrap; }
+  .row-btns { display:flex; gap:12px; justify-content:center; flex-wrap:wrap; }
+
+  #screen-result .panel { width:min(520px, 94vw); }
+  #result-badge { font-size:54px; line-height:1; margin-bottom:6px; }
+  #result-msg { font-size:15px; line-height:1.7; margin:0 0 16px; }
+  #result-stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:0 0 22px; }
+  #result-stats div { background:#f6efe2; border-radius:12px; padding:8px; }
+  #result-stats b { display:block; font-size:22px; }
+  #result-stats span { font-size:12px; color:var(--sub); }
+
+  /* ---------- ゲーム画面(HUD) ---------- */
+  #hud { position:absolute; inset:0; pointer-events:none; }
+  #hud > * { pointer-events:auto; }
+  #topinfo { position:absolute; left:14px; top:12px; pointer-events:none; }
+  .glass { background:var(--glass); border-radius:14px; box-shadow:0 4px 16px #2b211833; backdrop-filter:blur(4px); }
+  #lefttop { padding:8px 14px; display:flex; flex-direction:column; gap:3px; }
+  #time { font-size:17px; font-weight:800; font-variant-numeric:tabular-nums; white-space:nowrap; }
   #time.last { color:var(--ng); }
-  #lefttop { display:flex; flex-direction:column; gap:2px; }
-  #served { font-size:13px; line-height:1.35; }
+  #served { font-size:13px; line-height:1.45; font-variant-numeric:tabular-nums; white-space:nowrap; }
   #served b.near { color:var(--ng); }
-  #served small { font-weight:500; color:#6a5a45; }
-  #alert { position:absolute; left:50%; top:80px; transform:translateX(-50%); max-width:80%; padding:6px 18px; border-radius:18px; font-weight:700; font-size:15px; color:#fff; background:#c8501e; box-shadow:0 2px 10px #0004; pointer-events:none; text-align:center; z-index:3; }
-  #alert.bad { background:var(--ng); }
-  #alert.info { background:#3a6d8d; }
-  #alert.hidden { display:none; }
-  #stagesel { margin:10px 0; }
-  #stagesel label { flex-direction:column; gap:0; line-height:1.3; }
-  #stagesel small { font-size:11px; color:#6a5a45; font-weight:500; }
-  #bar2 { position:relative; height:18px; border-radius:9px; background:#e8dfcaee; overflow:hidden; border:1px solid #b9a982; }
+  #served small { color:var(--sub); }
+  #hudbar { position:absolute; left:50%; top:12px; transform:translateX(-50%); width:min(360px, 30vw); padding:7px 12px; pointer-events:none; }
+  #bar2 { position:relative; height:14px; border-radius:7px; background:#e8dfca; overflow:hidden; }
   #barfill2 { height:100%; width:0; background:var(--ok); }
   #bar2 i.m13 { position:absolute; left:65%; top:0; bottom:0; width:2px; background:#8a6a2a; }
-  #hudtext { display:flex; justify-content:space-between; font-size:13px; margin-top:2px; text-shadow:0 1px 0 #fff8; }
+  #hudtext { display:flex; justify-content:space-between; font-size:12px; font-weight:700; margin-top:3px; }
+  #hudbar.danger { background:#ffe1dc; }
   #hudbar.danger #dtext { color:var(--ng); }
-  #rmap { position:absolute; right:10px; top:52px; width:240px; height:168px; border:1px solid #b9a982; border-radius:8px; opacity:.92; pointer-events:none; }
-  #route { position:absolute; left:50%; top:52px; transform:translateX(-50%); font-weight:700; font-size:14px; text-shadow:0 1px 0 #fff; pointer-events:none; white-space:nowrap; }
-  #topinfo { position:absolute; left:12px; top:10px; right:12px; display:flex; justify-content:space-between; pointer-events:none; font-weight:700; text-shadow:0 1px 0 #fff8; }
-  #center { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:#f6f0e2cc; }
-  #center.hidden { display:none; }
-  #card { background:#fff; border-radius:12px; padding:20px 28px; max-width:460px; box-shadow:0 8px 30px #0003; text-align:center; }
-  #card p { margin:8px 0; font-size:14px; line-height:1.7; text-align:left; }
-  button { font-size:16px; padding:8px 24px; border:0; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; }
-  label.chk { font-size:13px; display:flex; gap:6px; align-items:center; }
-  #stick { width:130px; height:130px; border-radius:50%; background:radial-gradient(circle,#fff 0,#f1e7cf 100%); border:2px solid #b9a982; position:relative; align-self:center; touch-action:none; margin:6px auto; cursor:grab; }
-  #knob { position:absolute; left:50%; top:50%; width:56px; height:56px; margin:-28px 0 0 -28px; border-radius:50%; background:#c8501e; box-shadow:0 3px 8px #0004; pointer-events:none; }
-  #dest { position:absolute; left:50%; bottom:12px; transform:translateX(-50%); display:flex; gap:10px; }
-  #prompt { position:absolute; left:50%; bottom:78px; transform:translateX(-50%); background:#c8501e; color:#fff; font-weight:700; font-size:15px; padding:5px 16px; border-radius:16px; white-space:nowrap; pointer-events:none; box-shadow:0 2px 8px #0003; }
-  #dest button { background:#fffdf6; color:var(--ink); border:2px solid #b9a982; padding:6px 14px; font-size:15px; font-weight:700; line-height:1.25; text-align:center; min-width:120px; }
+  #gear { position:absolute; right:14px; top:12px; width:48px; height:48px; border-radius:50%; border:0; font-size:26px; line-height:48px; padding:0; color:var(--ink); }
+  #gear:hover { transform:rotate(30deg); transition:transform .2s; }
+  #rmap { position:absolute; right:70px; top:12px; width:230px; height:161px; border-radius:12px; box-shadow:0 4px 16px #2b211833; pointer-events:none; }
+  #route { position:absolute; left:50%; top:62px; transform:translateX(-50%); font-weight:700; font-size:14px; color:#fff; text-shadow:0 1px 3px #000c; pointer-events:none; white-space:nowrap; }
+  #alert { position:absolute; left:50%; top:92px; transform:translateX(-50%); max-width:70%; padding:8px 20px; border-radius:20px; font-weight:800; font-size:16px; color:#fff; background:var(--accent); box-shadow:0 4px 14px #0004; pointer-events:none; text-align:center; animation:pop .25s; }
+  #alert.bad { background:var(--ng); }
+  #alert.info { background:var(--info); }
+  @keyframes pop { from { transform:translateX(-50%) scale(.8); opacity:0; } to { transform:translateX(-50%) scale(1); opacity:1; } }
+  #panels { position:absolute; left:14px; bottom:14px; display:flex; gap:10px; pointer-events:none; }
+  #panels .glass { padding:8px; text-align:center; }
+  #panels h4 { margin:0 0 4px; font-size:11px; color:var(--sub); }
+  canvas.hud { width:150px; height:150px; display:block; background:#fff; border-radius:10px; }
+  #debug { position:absolute; left:14px; top:110px; padding:8px 12px; font-size:12px; line-height:1.6; font-variant-numeric:tabular-nums; pointer-events:none; }
+  #stick { position:absolute; right:24px; bottom:24px; width:150px; height:150px; border-radius:50%; background:radial-gradient(circle,#ffffffcc 0,#f1e7cfcc 100%); border:3px solid #b9a982; touch-action:none; cursor:grab; box-shadow:0 4px 16px #2b211844; }
+  #knob { position:absolute; left:50%; top:50%; width:62px; height:62px; margin:-31px 0 0 -31px; border-radius:50%; background:linear-gradient(#e2672e,#c8501e); box-shadow:0 3px 8px #0004; pointer-events:none; }
+  #stickval { position:absolute; right:24px; bottom:180px; font-size:12px; font-weight:700; color:#fff; text-shadow:0 1px 3px #000c; pointer-events:none; font-variant-numeric:tabular-nums; }
+  #dest { position:absolute; left:50%; bottom:14px; transform:translateX(-50%); display:flex; gap:10px; }
+  #prompt { position:absolute; left:50%; bottom:84px; transform:translateX(-50%); background:var(--accent); color:#fff; font-weight:700; font-size:15px; padding:6px 16px; border-radius:16px; white-space:nowrap; pointer-events:none; box-shadow:0 2px 8px #0003; }
+  #dest button { background:#fffdf6; color:var(--ink); border:2px solid #b9a982; border-radius:12px; padding:6px 14px; font-size:15px; font-weight:700; line-height:1.25; min-width:120px; }
   #dest button b { display:inline-block; background:#2b2118; color:#fff; border-radius:4px; padding:0 6px; margin-right:6px; }
-  #dest button .bdg { display:block; font-size:11px; font-weight:500; color:#6a5a45; min-height:1.2em; }
+  #dest button .bdg { display:block; font-size:11px; font-weight:500; color:var(--sub); min-height:1.2em; }
   #dest button.here { opacity:.45; }
   #dest button.sel { border-color:var(--accent); background:#ffe9d6; }
   #dest button.pulse { animation:pulse .8s infinite alternate; }
   @keyframes pulse { from { box-shadow:0 0 0 0 #c8501e66; } to { box-shadow:0 0 0 6px #c8501e00; border-color:var(--accent); } }
-  .hint { font-size:12px; color:#6a5a45; line-height:1.6; }
-  /* 入力の切り替えと、お盆(BLE) */
-  .seg { display:flex; gap:4px; font-size:13px; }
-  .seg label { flex:1; display:flex; align-items:center; justify-content:center; gap:4px; padding:5px 4px; border:1px solid #b9a982; border-radius:6px; cursor:pointer; background:#fffdf6; }
-  .seg label:has(input:checked) { border-color:var(--accent); background:#ffe9d6; font-weight:700; }
-  .seg input { margin:0; }
-  #traybox { display:flex; flex-direction:column; gap:4px; margin-top:6px; }
-  #traybox button { font-size:13px; padding:4px 12px; }
-  #traybox button.sub { background:#fffdf6; color:var(--ink); border:1px solid #b9a982; }
-  #traybox button:disabled { opacity:.45; cursor:default; }
-  .pill { font-size:12px; padding:2px 8px; border-radius:10px; background:#e8dfca; white-space:nowrap; }
-  .pill.connected { background:#cfe9c4; color:#1f4a1a; }
-  .pill.lost, .pill.connecting { background:#fde3b0; color:#7a4a00; }
+
+  /* ---------- お盆の案内(ゼロ点補正・途絶) ---------- */
+  #trayov { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:#2b211866; z-index:8; }
+  #trayov .panel { min-width:340px; max-width:460px; }
+  #trayovmsg { font-size:18px; font-weight:800; margin:0 0 12px; }
+  #calbar { height:12px; border-radius:6px; background:#e8dfca; overflow:hidden; }
+  #calfill { height:100%; width:0; background:var(--ok); }
+
+  /* ---------- 設定 ---------- */
+  #settings { position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; background:#2b211888; }
+  #settings .panel { width:min(560px, 94vw); max-height:90vh; display:flex; flex-direction:column; padding:22px 26px; text-align:left; }
+  #settings header { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; }
+  #settings header h2 { margin:0; font-size:22px; }
+  #paused { font-size:12px; font-weight:700; color:#fff; background:var(--info); border-radius:10px; padding:3px 10px; }
+  .tabs { display:flex; gap:6px; border-bottom:2px solid var(--line); margin-bottom:14px; }
+  .tabs button { border:0; background:none; font-size:15px; font-weight:700; color:var(--sub); padding:8px 14px; border-radius:10px 10px 0 0; margin-bottom:-2px; border-bottom:3px solid transparent; }
+  .tabs button.on { color:var(--accent); border-bottom-color:var(--accent); }
+  .tabbody { overflow:auto; flex:1; min-height:260px; }
+  .tab { display:flex; flex-direction:column; gap:12px; }
+  .set { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 12px; background:#fff; border:1px solid #efe6d4; border-radius:12px; }
+  .set .lbl { font-size:15px; font-weight:700; }
+  .set .lbl small { display:block; font-size:12px; font-weight:500; color:var(--sub); margin-top:2px; }
+  .seg { display:flex; gap:6px; }
+  .seg label { flex:1; display:flex; align-items:center; justify-content:center; gap:6px; padding:12px 6px; border:2px solid var(--line); border-radius:12px; cursor:pointer; background:#fff; font-weight:700; font-size:14px; }
+  .seg label:has(input:checked) { border-color:var(--accent); background:#ffe9d6; color:var(--accent); }
+  .seg input { display:none; }
+  /* スイッチ */
+  .sw { position:relative; width:50px; height:28px; flex:none; }
+  .sw input { opacity:0; width:0; height:0; }
+  .sw i { position:absolute; inset:0; background:#d9cfb8; border-radius:14px; transition:.15s; cursor:pointer; }
+  .sw i::after { content:''; position:absolute; left:3px; top:3px; width:22px; height:22px; border-radius:50%; background:#fff; box-shadow:0 1px 3px #0004; transition:.15s; }
+  .sw input:checked + i { background:var(--ok); }
+  .sw input:checked + i::after { left:25px; }
+  input[type=range] { accent-color:var(--accent); width:150px; }
+  #traybox { display:flex; flex-direction:column; gap:10px; }
+  .traycard { background:#fff; border:1px solid #efe6d4; border-radius:12px; padding:12px; display:flex; flex-direction:column; gap:8px; }
+  .traycard .top { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
   #trayerr { margin:0; font-size:12px; color:var(--ng); }
   #trayerr:empty { display:none; }
   #traynums { font-size:12px; line-height:1.6; font-variant-numeric:tabular-nums; }
-  .cmds { display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
-  #traybox .cmds button { font-size:12px; padding:3px 8px; }
-  #stick.off { opacity:.35; pointer-events:none; }
-  #trayov { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:#2b211866; z-index:5; }
-  #trayov.hidden { display:none; }
-  #trayov .box { background:#fff; border-radius:12px; padding:20px 28px; min-width:340px; max-width:460px; box-shadow:0 8px 30px #0004; text-align:center; }
-  #trayovmsg { font-size:18px; font-weight:700; margin:0 0 10px; }
-  #calbar { height:12px; border-radius:6px; background:#e8dfca; overflow:hidden; }
-  #calbar.hidden { display:none; }
-  #calfill { height:100%; width:0; background:var(--ok); }
-  #trayovsub { margin:8px 0 0; min-height:1.2em; }
+  details summary { cursor:pointer; font-size:13px; font-weight:700; color:var(--sub); }
+  details .chk { font-size:13px; display:flex; gap:6px; align-items:center; margin:4px 0; }
+  .cmds { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  #settings footer { display:flex; gap:10px; justify-content:flex-end; margin-top:16px; }
 </style>
 </head>
 <body>
-<div id="app">
-  <div id="stage">
-    <canvas id="scene"></canvas>
-    <div id="topinfo"><div id="lefttop"><span id="time">11:00 開店</span><span id="served"></span></div><div id="hudbar"><div id="bar2"><div id="barfill2"></div><i class="m13"></i></div><div id="hudtext"><span id="gtext">傾き 0.0°</span><span id="dtext"></span></div></div></div>
+<div id="stage">
+  <canvas id="scene"></canvas>
+
+  <!-- ゲーム画面 -->
+  <div id="hud" class="hidden">
+    <div id="topinfo"><div id="lefttop" class="glass"><span id="time">11:00 開店</span><span id="served"></span></div></div>
+    <div id="hudbar" class="glass"><div id="bar2"><div id="barfill2"></div><i class="m13"></i></div><div id="hudtext"><span id="gtext">傾き 0.0°</span><span id="dtext"></span></div></div>
     <canvas id="rmap" width="400" height="280"></canvas>
+    <button id="gear" class="glass" title="設定(Esc)" aria-label="設定">⚙</button>
     <div id="route"></div>
     <div id="alert" class="hidden"></div>
     <div id="prompt" style="display:none"></div>
     <div id="dest"><button data-p="K"><b>K</b>キッチン<span class="bdg"></span></button><button data-p="H"><b>H</b>ホール<span class="bdg"></span></button><button data-p="W"><b>J</b>洗い場<span class="bdg"></span></button></div>
-    <div id="trayov" class="hidden"><div class="box"><p id="trayovmsg"></p><div id="calbar"><div id="calfill"></div></div><p id="trayovsub" class="hint"></p></div></div>
-    <div id="center">
-      <div id="card">
-        <h1 id="title">ウェイター・バランスゲーム(試作)</h1>
-        <p id="msg">開店から閉店まで、お店を回しきればクリアです。お客さんは入口から来て、片づいた席に座り、食べ終わると帰ります。ウェイターは自動で歩きます。<span id="routehelp">次に行く場所も、自動で決まります。</span>キッチンで料理(鉄板)を載せ、ホールで料理を渡して汚れた物を下げ、洗い場へ運びます。右側のスティック(またはキーボードの矢印、ゲームパッド)で「板の傾き」を操作して、お盆を水平に保ってください。<br>
-        <b>ゲームオーバー</b>(回数はステージごと): お盆が傾いて(13°超えが2秒、または一瞬でも20°)皿を落とす / 冷めた料理を食べさせる / 席が空かずにお客さんが帰る。<br>
-        <b>突発イベント</b>: ホールでは、お客さんが勝手にお盆に物を置いたり(紫のしるし)、お盆から物を取ったりします。</p>
-        <div class="seg" id="stagesel">
-          <label><input type="radio" name="stage" value="0" checked>1. 平日のランチ<small>4分 ・ 落下3 冷め3 帰宅8人</small></label>
-          <label><input type="radio" name="stage" value="1">2. 週末のランチ<small>5分 ・ 落下2 冷め3 帰宅7人</small></label>
-          <label><input type="radio" name="stage" value="2">3. 金曜のディナー<small>6分 ・ 落下2 冷め2 帰宅6人</small></label>
-        </div>
-        <button id="start">開店する</button>
+    <div id="panels">
+      <div id="gaugebox" class="glass"><h4>目標ゲージ(青を赤に重ねる)</h4><canvas id="level" class="hud" width="480" height="480"></canvas></div>
+      <div id="mapbox" class="glass"><h4>お盆の上</h4><canvas id="map" class="hud" width="480" height="480"></canvas></div>
+    </div>
+    <div id="debug" class="glass hidden"></div>
+    <div id="stickval"><span id="pxv">0.0°</span> / <span id="pzv">0.0°</span></div>
+    <div id="stick"><div id="knob"></div></div>
+  </div>
+
+  <div id="trayov" class="hidden"><div class="panel"><p id="trayovmsg"></p><div id="calbar"><div id="calfill"></div></div><p id="trayovsub" class="hint"></p></div></div>
+
+  <!-- タイトル -->
+  <div id="screen-title" class="screen">
+    <div class="logo"><span class="tray">🍽️</span><h1>ウェイター・バランス</h1><p>お盆を水平に、お店を回せ!</p></div>
+    <div class="menu">
+      <button id="btn-start" class="btn">ゲームスタート</button>
+      <button id="btn-options" class="btn sub">オプション</button>
+    </div>
+    <div id="title-status"></div>
+    <div id="title-foot">お盆コントローラー(BLE)/ スティック・キーボード・ゲームパッドで遊べます</div>
+  </div>
+
+  <!-- ステージ選択 -->
+  <div id="screen-stage" class="screen hidden">
+    <div class="panel">
+      <h2>ステージを選ぶ</h2>
+      <div id="stage-warn" class="hidden"><span>お盆がつながっていません。</span><button id="warn-settings" class="btn small">設定を開く</button><button id="warn-stick" class="btn small sub">スティックで遊ぶ</button></div>
+      <div id="stage-list"></div>
+      <p class="hint" style="text-align:center">開店から閉店まで、お店を回しきればクリア。お皿を落とす・冷めた料理・お客さんの帰宅が、ステージごとの回数に達するとゲームオーバー。</p>
+      <div class="row-btns"><button id="btn-howto" class="btn sub small">遊び方</button><button id="btn-stage-back" class="btn sub small">タイトルへ</button></div>
+    </div>
+  </div>
+
+  <!-- 遊び方 -->
+  <div id="screen-howto" class="screen hidden">
+    <div class="panel" style="width:min(620px,94vw); text-align:left">
+      <h2 style="text-align:center; margin-top:0">遊び方</h2>
+      <p class="hint" style="font-size:14px; color:var(--ink)">
+        ウェイターは自動で歩き、キッチン・ホール・洗い場を回ります。料理やお皿が載るたびに、お盆が傾きます。<b>お盆(またはスティック)を傾けて、お盆を水平に保ってください。</b><br><br>
+        ・赤いしるしの場所に、物が載ります(紫は、お客さんが勝手に置いた物)。<br>
+        ・傾きが 13° を超えたまま2秒、または一瞬でも 20° に達すると、お皿を落とします。<br>
+        ・鉄板のペレットが冷めたら、キッチンで交換します(自動)。冷めたまま待たせると、冷めた料理の回数が増えます。<br>
+        ・食べ終わったテーブルを片づけないと、次のお客さんが座れず、帰ってしまいます。<br>
+        ・ホールでは、お客さんがお盆に物を置いたり、取ったりすることがあります。<br><br>
+        <b>操作</b>: お盆コントローラー / 画面のスティック / 矢印キー / ゲームパッドの左スティック。スペースで傾きを 0 に。Esc で一時停止と設定。
+      </p>
+      <div class="row-btns"><button id="btn-howto-back" class="btn">もどる</button></div>
+    </div>
+  </div>
+
+  <!-- 結果 -->
+  <div id="screen-result" class="screen hidden">
+    <div class="panel">
+      <div id="result-badge">🎉</div>
+      <h2 id="result-title">閉店!</h2>
+      <p id="result-msg"></p>
+      <div id="result-stats"></div>
+      <div class="row-btns">
+        <button id="btn-next" class="btn">次のステージへ</button>
+        <button id="btn-retry" class="btn">もう一度</button>
+        <button id="btn-stages" class="btn sub">ステージ選択</button>
+        <button id="btn-title" class="btn sub">タイトル</button>
       </div>
     </div>
   </div>
-  <div id="side">
-    <h1>操作と状態</h1>
-    <div>
-      <h2>入力</h2>
-      <div class="seg">
-        <label><input type="radio" name="inmode" value="stick" checked>スティック・キーボード</label>
-        <label><input type="radio" name="inmode" value="tray"><span id="traylabel">お盆(BLE)</span></label>
+
+  <!-- 設定 -->
+  <div id="settings" class="hidden">
+    <div class="panel">
+      <header><h2>設定</h2><span id="paused" class="hidden">一時停止中</span></header>
+      <div class="tabs"><button data-tab="input" class="on">操作</button><button data-tab="view">表示</button><button data-tab="sound">サウンド</button><button data-tab="game">ゲーム</button></div>
+      <div class="tabbody">
+        <div class="tab" data-tab="input">
+          <div class="seg">
+            <label><input type="radio" name="inmode" value="stick" checked>🕹️ スティック・キーボード</label>
+            <label><input type="radio" name="inmode" value="tray">🍽️ <span id="traylabel">お盆コントローラー</span></label>
+          </div>
+          <div id="traybox" class="hidden">
+            <div class="traycard">
+              <div class="top"><span id="traystate" class="pill">未接続</span><button id="trayconn" class="btn small">お盆を探す</button><button id="traycal" class="btn small sub">ゼロ点補正</button></div>
+              <div id="traystats" class="hint" style="margin:0">受信 - 回/秒 ・ 欠け - ・ 最大間隔 - ms</div>
+              <p id="trayerr"></p>
+            </div>
+            <div class="set"><div class="lbl">自動で接続する<small id="autohint">前に選んだお盆が近くにあれば、選択画面なしでつなぎます</small></div><label class="sw"><input type="checkbox" id="autoconn" checked><i></i></label></div>
+            <details><summary>軸の合わせ方と数値</summary>
+              <div id="traynums"></div>
+              <label class="chk"><input type="checkbox" id="axswap">左右と前後を入れ替える</label>
+              <label class="chk"><input type="checkbox" id="axflipx">左右の符号を反転</label>
+              <label class="chk"><input type="checkbox" id="axflipz">前後の符号を反転</label>
+              <p class="hint">板を水平にして、①右を上げる → 左右の値が正、②手前を上げる → 前後の値が正。逆なら符号を反転。入れ替わっていたら入れ替える(保存されます)。</p>
+              <div class="cmds"><span class="hint">センサー:</span><button class="btn small sub" data-cmd="2">加速度だけ</button><button class="btn small sub" data-cmd="3">相補フィルタ</button><button class="btn small sub" data-cmd="1">ジャイロ補正</button></div>
+            </details>
+          </div>
+          <p id="stickhelp" class="hint">スティックを倒した側が上がります(右 = 右を上げる、下 = 手前を上げる)。矢印キー・ゲームパッドの左スティックでも操作できます。スペースで傾きを 0 に戻します。</p>
+        </div>
+        <div class="tab hidden" data-tab="view">
+          <div class="set"><div class="lbl">目標ゲージ<small>合わせる位置(赤)と、いまの板(青)</small></div><label class="sw"><input type="checkbox" id="showgauge" checked><i></i></label></div>
+          <div class="set"><div class="lbl">お盆の上の表示<small>何がどこに載っているかを、上から見た図</small></div><label class="sw"><input type="checkbox" id="showmap" checked><i></i></label></div>
+          <div class="set"><div class="lbl">画面のスティック<small>マウス・タッチで操作するスティック(スティック操作のとき)</small></div><label class="sw"><input type="checkbox" id="showstick" checked><i></i></label></div>
+          <div class="set"><div class="lbl">店内マップ<small>右上の地図</small></div><label class="sw"><input type="checkbox" id="showrmap" checked><i></i></label></div>
+          <div class="set"><div class="lbl">数値の詳細<small>傾きの数値(調整・デバッグ用)</small></div><label class="sw"><input type="checkbox" id="showdebug"><i></i></label></div>
+        </div>
+        <div class="tab hidden" data-tab="sound">
+          <div class="set"><div class="lbl">BGM</div><div style="display:flex;gap:10px;align-items:center"><input id="bgmvol" type="range" min="0" max="100" value="60"><label class="sw"><input id="bgmon" type="checkbox" checked><i></i></label></div></div>
+          <div class="set"><div class="lbl">効果音</div><div style="display:flex;gap:10px;align-items:center"><input id="sfxvol" type="range" min="0" max="100" value="80"><label class="sw"><input id="sfxon" type="checkbox" checked><i></i></label></div></div>
+        </div>
+        <div class="tab hidden" data-tab="game">
+          <div class="set"><div class="lbl">行き先を自分で選ぶ<small>K(キッチン)・H(ホール)・J(洗い場)で選ぶ。選ぶ間は時間が止まります</small></div><label class="sw"><input type="checkbox" id="manualroute"><i></i></label></div>
+          <div class="set"><div class="lbl">クリアの記録を消す</div><button id="resetprog" class="btn small sub">消す</button></div>
+        </div>
       </div>
-      <div id="traybox" style="display:none">
-        <div class="row"><button id="trayconn">接続</button><button id="traycal" class="sub">再補正</button><span id="traystate" class="pill">未接続</span></div>
-        <div id="traystats" class="hint">受信 - 回/秒 ・ 欠け - ・ 最大間隔 - ms</div>
-        <p id="trayerr"></p>
-        <details><summary class="hint">数値と軸の合わせ方</summary>
-          <div id="traynums"></div>
-          <label class="chk"><input type="checkbox" id="axswap">左右と前後を入れ替える</label>
-          <label class="chk"><input type="checkbox" id="axflipx">左右の符号を反転</label>
-          <label class="chk"><input type="checkbox" id="axflipz">前後の符号を反転</label>
-          <p class="hint">軸の確認: 板を水平にして、①右を上げる → 左右の値が正、②手前を上げる → 前後の値が正。逆なら、符号を反転。左右と前後が入れ替わっていたら、入れ替える(この設定は保存されます)。</p>
-          <div class="cmds"><span class="hint">センサー:</span><button class="sub" data-cmd="2">加速度だけ</button><button class="sub" data-cmd="3">相補フィルタ</button><button class="sub" data-cmd="1">ジャイロ補正</button></div>
-        </details>
-      </div>
+      <footer><button id="btn-quit" class="btn sub hidden">タイトルへ戻る</button><button id="btn-close" class="btn">閉じる</button></footer>
     </div>
-    <div>
-      <h2>板の傾き P(上げる向きが正)</h2>
-      <div id="stick"><div id="knob"></div></div>
-      <div class="row"><span>左右</span><span class="num" id="pxv">0.0°</span><span>前後</span><span class="num" id="pzv">0.0°</span></div>
-      <details><summary class="hint">操作のしかた</summary><p class="hint">スティックを倒した側が上がる(右 = 右を上げる、下 = 手前を上げる)。離すと水平に戻る。ゲームパッドの左スティックも使える。矢印キー: 傾けたい側を上げる。スペース: 傾きを 0 に戻す。</p></details>
-    </div>
-    <label class="chk"><input id="bgmon" type="checkbox" checked>BGM <input id="bgmvol" type="range" min="0" max="100" value="60" style="width:110px"></label>
-    <label class="chk"><input id="manualroute" type="checkbox">行き先を自分で選ぶ(K / H / J)</label>
-    <label class="chk"><input id="showgauge" type="checkbox" checked>目標ゲージを表示する</label>
-    <div id="gaugebox">
-      <h2>目標ゲージ(赤 = 合わせる、青 = いまの板)</h2>
-      <canvas id="level" class="hud" width="480" height="480"></canvas>
-      <details><summary class="hint">見方</summary><p class="hint">青い点を、赤い点に重ねる。赤い点のまわりの輪が、13°(危険域)と 20°(即ゲームオーバー)。</p></details>
-    </div>
-    <div>
-      <h2>お盆の上(上から見た図)</h2>
-      <canvas id="map" class="hud" width="480" height="480"></canvas>
-    </div>
-    <details><summary class="hint">数値の詳細</summary>
-      <div id="bar"><div id="barfill"></div></div>
-      <div id="status"></div>
-    </details>
   </div>
 </div>
 <script type="module" src="./main.js"></script>

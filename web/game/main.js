@@ -14,8 +14,10 @@ const DEG = Math.PI / 180;
 // ---------- 音(外部ファイルは使わず、その場で作る) ----------
 let actx = null;
 function initAudio() { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); }
+let sfxLevel = 0.8; // 効果音の音量(設定)
 function tone(freq, dur, type = 'triangle', vol = 0.2, delay = 0) {
-  if (!actx) return;
+  if (!actx || sfxLevel <= 0) return;
+  vol *= sfxLevel;
   const t = actx.currentTime + delay;
   const o = actx.createOscillator(), g = actx.createGain();
   o.type = type; o.frequency.setValueAtTime(freq, t);
@@ -23,7 +25,8 @@ function tone(freq, dur, type = 'triangle', vol = 0.2, delay = 0) {
   o.connect(g).connect(actx.destination); o.start(t); o.stop(t + dur + 0.02);
 }
 function noise(dur, vol, hp, delay = 0) {
-  if (!actx) return;
+  if (!actx || sfxLevel <= 0) return;
+  vol *= sfxLevel;
   const t = actx.currentTime + delay;
   const buf = actx.createBuffer(1, Math.max(1, Math.floor(actx.sampleRate * dur)), actx.sampleRate);
   const d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -317,11 +320,11 @@ function setP(x, z) {
 const stickEl = $('stick'), knobEl = $('knob');
 let stickActive = false, stickVec = { x: 0, y: 0 };
 function updateKnob() {
-  const r = stickEl.clientWidth / 2 - 28;
+  const r = stickEl.clientWidth / 2 - 31;
   knobEl.style.transform = `translate(${(manual.x / STICK_MAX) * r}px, ${(manual.z / STICK_MAX) * r}px)`;
 }
 function stickFromPointer(e) {
-  const rc = stickEl.getBoundingClientRect(), r = rc.width / 2 - 28;
+  const rc = stickEl.getBoundingClientRect(), r = rc.width / 2 - 31;
   let dx = (e.clientX - (rc.left + rc.width / 2)) / r, dy = (e.clientY - (rc.top + rc.height / 2)) / r;
   const len = Math.hypot(dx, dy); if (len > 1) { dx /= len; dy /= len; }
   setP(dx * STICK_MAX, dy * STICK_MAX);
@@ -341,40 +344,143 @@ function readGamepad() {
     padActive = true; setP(ax * STICK_MAX, ay * STICK_MAX); return;
   }
 }
-function setManualRoute(on) {
-  manualRoute = on; $('manualroute').checked = on;
-  $('routehelp').textContent = on
-    ? '次に行く場所は、キーボードの K(キッチン)・H(ホール)・J(洗い場)、または画面下のボタンで選びます(選ぶ間は、ゲームの時間が止まります)。'
-    : '次に行く場所も、自動で決まります。';
-  if (!on) run.pref = null;
-}
-$('manualroute').addEventListener('change', (e) => setManualRoute(e.target.checked));
-setManualRoute(false);
-$('showgauge').addEventListener('change', (e) => { $('gaugebox').style.display = e.target.checked ? '' : 'none'; });
+// ---------- 設定(ブラウザに保存する)----------
+const SET_KEY = 'waiter.settings', PROG_KEY = 'waiter.cleared';
+const settings = { inputMode: 'stick', autoConnect: true, showGauge: true, showMap: true, showStick: true, showRmap: true, showDebug: false, bgmOn: true, bgmVol: 60, sfxOn: true, sfxVol: 80, manualRoute: false };
+try { Object.assign(settings, JSON.parse(localStorage.getItem(SET_KEY) || '{}')); } catch { /* 壊れていたら既定値 */ }
+const saveSettings = () => { try { localStorage.setItem(SET_KEY, JSON.stringify(settings)); } catch { /* 保存できなくても続ける */ } };
+let cleared = [];
+try { cleared = JSON.parse(localStorage.getItem(PROG_KEY) || '[]'); } catch { cleared = []; }
+const saveCleared = () => { try { localStorage.setItem(PROG_KEY, JSON.stringify(cleared)); } catch { /* 無視 */ } };
 
-function reset() {
-  for (const it of state.items) { it.mesh.parent && it.mesh.parent.remove(it.mesh); it.mark && it.mark.parent && it.mark.parent.remove(it.mark); }
-  state.gameId++; state.items = []; state.t = 0; state.served = 0; state.bussed = 0; state.judge = new Judge(); state.graceT = 0; state.phase = 'play'; runReset(); rig.position.set(NODES.K[0], 0, NODES.K[1]); rig.rotation.y = walker.ry;
-  setP(0, 0); $('center').classList.add('hidden');
-  alertMsg(`${STAGES[stageIdx].name}: 開店しました! いらっしゃいませ`, 'info'); playServe();
+function setManualRoute(on) { manualRoute = on; $('manualroute').checked = on; if (!on) run.pref = null; }
+// 表示の切り替え(目標ゲージ、お盆の上、画面のスティック、店内マップ、数値)
+function applyView() {
+  $('gaugebox').classList.toggle('hidden', !settings.showGauge);
+  $('mapbox').classList.toggle('hidden', !settings.showMap);
+  $('rmap').classList.toggle('hidden', !settings.showRmap);
+  $('debug').classList.toggle('hidden', !settings.showDebug);
+  const stickOn = settings.showStick && (inputMode !== 'tray' || MOCK);
+  $('stick').classList.toggle('hidden', !stickOn); $('stickval').classList.toggle('hidden', !stickOn);
+  $('stickhelp').classList.toggle('hidden', inputMode === 'tray');
 }
 const bgm = new Bgm();
-$('bgmon').addEventListener('change', (e) => { bgm.setOn(e.target.checked); });
-$('bgmvol').addEventListener('input', (e) => { bgm.setVolume(e.target.value / 100); });
-// ステージの選択(説明は STAGES から作る)
-$('stagesel').innerHTML = STAGES.map((st, i) => {
-  const L = st.limits, min = Math.round((st.open + st.business + st.closing) / 60);
-  return `<label><input type="radio" name="stage" value="${i}"${i === stageIdx ? ' checked' : ''}>${st.id}. ${st.name}<small>${min}分 ・ 落下${L.drop} 冷め${L.cold} 帰宅${L.walkout}人</small></label>`;
-}).join('');
-for (const r of document.querySelectorAll('input[name=stage]')) r.addEventListener('change', () => { if (r.checked) stageIdx = Number(r.value); });
-function selectStage(i) { stageIdx = i; for (const r of document.querySelectorAll('input[name=stage]')) r.checked = Number(r.value) === i; }
-$('start').addEventListener('click', () => {
-  initAudio();
+function applySound() {
+  sfxLevel = settings.sfxOn ? settings.sfxVol / 100 : 0;
+  bgm.setVolume(settings.bgmVol / 100);
+  if (bgm.on !== settings.bgmOn) bgm.setOn(settings.bgmOn);
+}
+const SWITCHES = [['showgauge', 'showGauge', applyView], ['showmap', 'showMap', applyView], ['showstick', 'showStick', applyView], ['showrmap', 'showRmap', applyView],
+  ['showdebug', 'showDebug', applyView], ['bgmon', 'bgmOn', applySound], ['sfxon', 'sfxOn', applySound], ['manualroute', 'manualRoute', () => setManualRoute(settings.manualRoute)]];
+for (const [id, key, fn] of SWITCHES) {
+  const el = $(id); el.checked = !!settings[key];
+  el.addEventListener('change', () => { settings[key] = el.checked; saveSettings(); fn(); });
+}
+for (const [id, key] of [['bgmvol', 'bgmVol'], ['sfxvol', 'sfxVol']]) {
+  const el = $(id); el.value = settings[key];
+  el.addEventListener('input', () => { settings[key] = Number(el.value); saveSettings(); applySound(); });
+}
+$('sfxvol').addEventListener('change', () => { initAudio(); playPlace(); }); // 音量の確かめ
+setManualRoute(settings.manualRoute);
+
+function reset() {
+  clearTray();
+  state.gameId++; state.t = 0; state.served = 0; state.bussed = 0; state.judge = new Judge(); state.graceT = 0; state.phase = 'play'; runReset(); rig.position.set(NODES.K[0], 0, NODES.K[1]); rig.rotation.y = walker.ry;
+  setP(0, 0);
+  alertMsg(`${STAGES[stageIdx].name}: 開店しました! いらっしゃいませ`, 'info'); playServe();
+}
+function clearTray() {
+  for (const it of state.items) { it.mesh.parent && it.mesh.parent.remove(it.mesh); it.mark && it.mark.parent && it.mark.parent.remove(it.mark); }
+  state.items = []; state.slideG = null;
+}
+
+// ---------- 画面(タイトル → ステージ選択 → ゲーム → 結果)----------
+const SCREENS = ['title', 'stage', 'howto', 'result'];
+function showScreen(name) {
+  for (const n of SCREENS) $(`screen-${n}`).classList.toggle('hidden', n !== name);
+  $('hud').classList.toggle('hidden', state.phase === 'ready');
+  if (name === 'stage') buildStages();
+}
+function selectStage(i) { stageIdx = Math.max(0, Math.min(STAGES.length - 1, i)); }
+const EVENT_LABEL = (every) => (every >= 50 ? '少なめ' : every >= 35 ? 'ふつう' : '多め');
+function buildStages() {
+  $('stage-list').innerHTML = STAGES.map((st, i) => {
+    const L = st.limits, min = Math.round((st.open + st.business + st.closing) / 60);
+    return `<button class="stage-card" data-i="${i}">${cleared.includes(st.id) ? '<span class="star">クリア</span>' : ''}
+      <div class="no">STAGE ${st.id}</div><h3>${st.name}</h3>
+      <div class="meta">${st.clock[0]}〜${st.clock[1]}(${min}分)<br>突発イベント: ${EVENT_LABEL(st.event.every)}</div>
+      <div class="lim"><span>落とす ${L.drop}回</span><span>冷め ${L.cold}回</span><span>帰宅 ${L.walkout}人</span></div></button>`;
+  }).join('');
+  for (const b of document.querySelectorAll('.stage-card')) b.addEventListener('click', () => startStage(Number(b.dataset.i)));
+  updateStageWarn();
+}
+const updateStageWarn = () => $('stage-warn').classList.toggle('hidden', !(inputMode === 'tray' && trayDev.state !== 'connected'));
+function startStage(i) {
+  initAudio(); selectStage(i);
   if (inputMode === 'tray') {
-    if (trayDev.state !== 'connected') { $('msg').innerHTML = '入力が「お盆」になっています。先に、右の「接続」を押して、お盆とつないでください。<br>(スティックで遊ぶときは、入力を「スティック・キーボード」に切り替えます)'; return; }
+    if (trayDev.state !== 'connected') { showScreen('stage'); return; }
     needCalib = true; // ゲームの開始のとき、ゼロ点補正をしてから始める
   }
-  reset(); bgm.running = true; bgm.start(actx);
+  reset(); showScreen(null); applySound(); bgm.running = true; bgm.start(actx);
+}
+function toTitle() {
+  bgm.running = false; bgm.stop();
+  state.gameId++; clearTray(); state.phase = 'ready'; paused = false;
+  showScreen('title');
+}
+// 結果の画面
+function showResult(clear, title, msg) {
+  $('result-badge').textContent = clear ? '🎉' : '💥';
+  $('result-title').textContent = title;
+  $('result-msg').innerHTML = msg;
+  $('result-stats').innerHTML = [['提供', state.served], ['下膳', state.bussed], ['来店', `${biz.arrived} 組`], ['帰宅', `${rest.walkouts} 人`], ['落とした', `${biz.drops} 回`], ['冷めた料理', `${rest.colds} 回`]]
+    .map(([k, v]) => `<div><b>${v}</b><span>${k}</span></div>`).join('');
+  const next = clear && stageIdx + 1 < STAGES.length;
+  $('btn-next').classList.toggle('hidden', !next);
+  $('btn-retry').classList.toggle('sub', next);
+  showScreen('result');
+}
+$('btn-start').addEventListener('click', () => { initAudio(); showScreen('stage'); });
+$('btn-options').addEventListener('click', () => openSettings());
+$('btn-stage-back').addEventListener('click', () => showScreen('title'));
+$('btn-howto').addEventListener('click', () => showScreen('howto'));
+$('btn-howto-back').addEventListener('click', () => showScreen('stage'));
+$('btn-next').addEventListener('click', () => startStage(stageIdx + 1));
+$('btn-retry').addEventListener('click', () => startStage(stageIdx));
+$('btn-stages').addEventListener('click', () => { toTitle(); showScreen('stage'); });
+$('btn-title').addEventListener('click', toTitle);
+$('warn-settings').addEventListener('click', () => openSettings('input'));
+$('warn-stick').addEventListener('click', () => { setInputMode('stick'); updateStageWarn(); });
+
+// ---------- 設定の画面(歯車)。ゲーム中に開くと一時停止 ----------
+let paused = false;
+function selectTab(tab) {
+  for (const b of document.querySelectorAll('.tabs button')) b.classList.toggle('on', b.dataset.tab === tab);
+  for (const t of document.querySelectorAll('.tab')) t.classList.toggle('hidden', t.dataset.tab !== tab);
+}
+for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('click', () => selectTab(b.dataset.tab));
+function openSettings(tab = 'input') {
+  selectTab(tab);
+  const inGame = state.phase === 'play' || state.phase === 'falling';
+  if (state.phase === 'play' && !paused) { paused = true; bgm.stop(); }
+  $('paused').classList.toggle('hidden', !paused);
+  $('btn-quit').classList.toggle('hidden', !inGame);
+  $('settings').classList.remove('hidden');
+}
+function closeSettings() {
+  $('settings').classList.add('hidden');
+  if (paused) { paused = false; if (bgm.running && settings.bgmOn) bgm.start(actx); }
+  updateStageWarn();
+}
+const settingsOpen = () => !$('settings').classList.contains('hidden');
+$('gear').addEventListener('click', () => openSettings());
+$('btn-close').addEventListener('click', closeSettings);
+$('btn-quit').addEventListener('click', () => { closeSettings(); toTitle(); });
+$('resetprog').addEventListener('click', () => { cleared = []; saveCleared(); $('resetprog').textContent = '消しました'; });
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'Escape') return;
+  if (settingsOpen()) closeSettings();
+  else if (state.phase === 'play' || state.phase === 'falling') openSettings();
 });
 
 // ---------- 更新 ----------
@@ -404,11 +510,6 @@ function updateItems(dt) {
   state.items = state.items.filter((i) => i.state !== 'gone');
 }
 
-const stats = () => `提供 ${state.served} / 下膳 ${state.bussed} / 来店 ${biz.arrived} 組 / 帰宅 ${rest.walkouts} 人`;
-function showCard(title, html, button) {
-  $('title').textContent = title; $('msg').innerHTML = html; $('start').textContent = button;
-  $('center').classList.remove('hidden');
-}
 // ゲームオーバー(皿を落とした以外: 冷めた料理・帰宅)
 function endGame(reason) {
   bgm.running = false; bgm.stop();
@@ -416,17 +517,14 @@ function endGame(reason) {
   const L = biz.s.limits;
   const why = reason === 'cold' ? `冷めた料理を ${L.cold} 回、お客さんに食べさせてしまいました。ペレットが冷めたら、キッチンで交換しましょう。`
     : `席が空かずに、${rest.walkouts} 人のお客さんが帰ってしまいました(${L.walkout} 人まで)。食べ終わったテーブルは、早めに片づけましょう。`;
-  showCard('ゲームオーバー', `${why}<br>営業の残り: ${fmtLeft(biz.left)} / ${stats()}`, 'もう一度');
+  showResult(false, 'ゲームオーバー', `${why}<br>営業の残り ${fmtLeft(biz.left)}`);
 }
 // 閉店まで、ゲームオーバーにならなかった
 function endClear() {
   bgm.running = false; bgm.stop();
   state.phase = 'over'; playServe(); tone(1320, 0.3, 'sine', 0.15, 0.25);
-  const next = stageIdx + 1 < STAGES.length;
-  showCard(`閉店! ${biz.s.name} クリア`,
-    `${fmtClock(biz.clock())} に閉店しました。お疲れさまでした。<br>${stats()}<br>皿を落とした ${biz.drops} 回 / 冷めた料理 ${rest.colds} 回`,
-    next ? '次のステージへ' : 'もう一度');
-  if (next) selectStage(stageIdx + 1);
+  if (!cleared.includes(biz.s.id)) { cleared.push(biz.s.id); saveCleared(); }
+  showResult(true, `${biz.s.name} クリア!`, `${fmtClock(biz.clock())} に閉店しました。お疲れさまでした。`);
 }
 
 // 落とした物の後始末: 料理は作り直し、割れた・汚れた物は洗い場へ(店の数は変わらない)
@@ -460,7 +558,7 @@ function startFalling(G) {
     if (gid !== state.gameId) return;
     if (final) {
       state.phase = 'over';
-      showCard('ゲームオーバー', `${how}、お皿を落としました(${biz.drops} 回目。${biz.s.limits.drop} 回でゲームオーバー)。<br>営業の残り: ${fmtLeft(biz.left)} / ${stats()}`, 'もう一度');
+      showResult(false, 'ゲームオーバー', `${how}、お皿を落としました(${biz.drops} 回目。${biz.s.limits.drop} 回でゲームオーバー)。<br>営業の残り ${fmtLeft(biz.left)}`);
       return;
     }
     // 続ける: 落ちた物を片づけ、少しの間(立て直し)は傾きで落ちない
@@ -539,7 +637,7 @@ function frame(now) {
 
   // キーボード
   const sp = 40 * dt;
-  if (state.phase === 'play') {
+  if (state.phase === 'play' && !paused) {
     readGamepad();
     if (keys.has('ArrowRight')) setP(manual.x + sp, manual.z);
     if (keys.has('ArrowLeft')) setP(manual.x - sp, manual.z);
@@ -549,11 +647,12 @@ function frame(now) {
 
   let G = { x: 0, z: 0 }, R = { x: 0, z: 0 };
   // お盆: 接続が切れた・ゼロ点補正の間は、ゲームの時間を止める(行き先を選ぶ間と同じ)
-  if (inputMode === 'tray' && state.phase === 'play' && needCalib && !calib.active && trayDev.state === 'connected') calibrate();
+  if (inputMode === 'tray' && state.phase === 'play' && !paused && needCalib && !calib.active && trayDev.state === 'connected') calibrate();
   const trayHold = inputMode === 'tray' && state.phase === 'play' && (calib.active || needCalib || trayDev.state !== 'connected');
-  const frozen = state.phase === 'play' && (trayHold || (manualRoute && run.mode === 'work' && run.step === 'choose'));
+  const frozen = state.phase === 'play' && (paused || trayHold || (manualRoute && run.mode === 'work' && run.step === 'choose'));
+  if (state.phase === 'ready') walker.ry += dt * 0.12; // タイトル: ゆっくり店内を見回す
   if (state.phase === 'play') {
-    if (frozen) { if (!trayHold) chooseTick(dt); } // 行き先を選ぶ間は、ゲームの時間を止める
+    if (frozen) { if (!trayHold && !paused) chooseTick(dt); } // 行き先を選ぶ間・一時停止の間は、ゲームの時間を止める
     else {
       state.t += dt;
       for (const p of biz.update(dt, rest)) {
@@ -609,22 +708,25 @@ function drawHud(R, G) {
   $('alert').classList.toggle('hidden', performance.now() - alertT > 3500);
   drawDest();
   $('pxv').textContent = `${state.P.x.toFixed(1)}°`; $('pzv').textContent = `${state.P.z.toFixed(1)}°`;
-  const fill = $('barfill'), fill2 = $('barfill2');
+  const fill2 = $('barfill2');
   fill2.style.width = `${Math.min(100, (m / DEAD) * 100)}%`;
   fill2.style.background = m >= DEAD ? 'var(--ng)' : m >= DANGER_MIN ? 'var(--warn)' : 'var(--ok)';
   $('gtext').textContent = `傾き ${m.toFixed(1)}°`;
   $('dtext').textContent = state.judge.dangerT > 0 ? `危険! ${(DANGER_SEC - state.judge.dangerT).toFixed(1)} 秒` : '';
   $('hudbar').classList.toggle('danger', state.judge.dangerT > 0);
-  fill.style.width = `${Math.min(100, (m / DEAD) * 100)}%`;
-  fill.style.background = m >= DEAD ? 'var(--ng)' : m >= DANGER_MIN ? 'var(--warn)' : 'var(--ok)';
-  $('status').innerHTML =
+  if (settings.showDebug) $('debug').innerHTML =
     `傾き |G| = ${m.toFixed(1)}° (左右 ${G.x.toFixed(1)}° / 前後 ${G.z.toFixed(1)}°)<br>` +
     `危険域の時間 ${state.judge.dangerT.toFixed(1)} / ${DANGER_SEC} 秒<br>` +
     `荷重による傾き R = (${R.x.toFixed(1)}°, ${R.z.toFixed(1)}°)`;
 
   // 目標ゲージ: 赤 = R(合わせる位置)、青 = P(いまの板)。輪は R を中心にした 13° と 20°
-  const lv = $('level').getContext('2d');
-  const s = 480 / 72, c = 240; // キャンバスは 480px。±36° を表示
+  if (settings.showGauge) drawGauge(R);
+  if (settings.showMap) drawTrayMap();
+  if (settings.showRmap) drawRestaurantMap();
+}
+function drawGauge(R) {
+  const lv = $('level').getContext('2d'), c = 240;
+  const s = 480 / 72; // キャンバスは 480px。±36° を表示
   lv.clearRect(0, 0, 480, 480);
   lv.strokeStyle = '#ddd'; lv.lineWidth = 1; lv.beginPath(); lv.moveTo(c, 0); lv.lineTo(c, 480); lv.moveTo(0, c); lv.lineTo(480, c); lv.stroke();
   const rx = c + R.x * s, rz = c + R.z * s;
@@ -634,7 +736,9 @@ function drawHud(R, G) {
   lv.fillStyle = '#888'; lv.font = '32px sans-serif'; lv.fillText('右', 440, c - 10); lv.fillText('左', 6, c - 10); lv.fillText('奥', c + 10, 34); lv.fillText('手前', c + 10, 470);
 
   // 上から見た図: 何がどこに置かれるか
-  const mp = $('map').getContext('2d'), k = 210;
+}
+function drawTrayMap() {
+  const mp = $('map').getContext('2d'), k = 210, c = 240;
   mp.clearRect(0, 0, 480, 480);
   mp.fillStyle = '#e9d3b0'; mp.beginPath(); mp.arc(c, c, k, 0, Math.PI * 2); mp.fill();
   mp.strokeStyle = '#8a5a2b'; mp.lineWidth = 4; mp.stroke();
@@ -667,7 +771,6 @@ function drawHud(R, G) {
       if (it.table) { mp.fillStyle = '#222'; mp.font = 'bold 24px sans-serif'; mp.textAlign = 'center'; mp.fillText(`T${it.table}`, x, y + 40); mp.textAlign = 'start'; }
     }
   }
-  drawRestaurantMap();
 }
 
 // 店内の地図(右上): 自分の位置、行き先、各テーブルの状態
@@ -806,25 +909,41 @@ async function calibrate() {
 
 function setInputMode(m) {
   inputMode = m;
+  if (!MOCK) { settings.inputMode = m; saveSettings(); } // 模擬(?mock=tray)のときは保存しない
   for (const r of document.querySelectorAll('input[name=inmode]')) r.checked = r.value === m;
-  $('traybox').style.display = m === 'tray' ? '' : 'none';
-  $('stick').classList.toggle('off', m === 'tray' && !MOCK);
+  $('traybox').classList.toggle('hidden', m !== 'tray');
   if (m === 'tray') {
     needCalib = true;
-    if (!MOCK && !TrayController.supported) $('trayerr').textContent = 'このブラウザでは Web Bluetooth が使えません。Chrome で、localhost から開いてください。';
+    if (!MOCK && !TrayController.supported) $('trayerr').textContent = 'このブラウザでは Web Bluetooth が使えません。Chrome で、localhost か HTTPS から開いてください。';
+    if (settings.autoConnect) trayDev.startAuto();
   } else {
+    trayDev.stopAuto();
     state.P.x = manual.x; state.P.z = manual.z;
   }
+  applyView(); updateStageWarn();
 }
 for (const r of document.querySelectorAll('input[name=inmode]')) r.addEventListener('change', () => { if (r.checked) setInputMode(r.value); });
 
-trayDev.on('state', (s) => { if (s !== 'connected') needCalib = true; });
+// ゼロ点は取り付けで決まるので、一瞬の途絶(lost)では取り直さない。切断(idle)のあとだけ取り直す
+trayDev.on('state', (s) => { if (s === 'idle') needCalib = true; });
+
+// 自動で接続する: 前に選んだお盆(Chrome が覚えている)に、選択画面なしでつなぐ
+const canAuto = MOCK || TrayController.canAuto;
+const autoEl = $('autoconn');
+autoEl.checked = settings.autoConnect && canAuto; autoEl.disabled = !canAuto;
+if (!canAuto) $('autohint').textContent = 'このブラウザでは使えません。Chrome のアドレス欄に chrome://flags と入れ、「Use the new permissions backend for Web Bluetooth」を Enabled にすると、次から自動でつながります';
+autoEl.addEventListener('change', () => {
+  settings.autoConnect = autoEl.checked; saveSettings();
+  if (autoEl.checked && inputMode === 'tray') trayDev.startAuto(); else trayDev.stopAuto();
+});
 
 $('trayconn').addEventListener('click', async () => {
   $('trayerr').textContent = '';
-  if (trayDev.state === 'connected' || trayDev.state === 'lost') { trayDev.disconnect(); return; }
-  try { await trayDev.connect(); }
-  catch (e) { if (e.name !== 'NotFoundError') $('trayerr').textContent = `接続できませんでした: ${e.message}`; } // NotFoundError = 選択画面を閉じた
+  if (trayDev.state === 'connected' || trayDev.state === 'lost') { trayDev.stopAuto(); trayDev.disconnect(); return; } // 自分で切ったら、自動ではつながない
+  try {
+    await trayDev.connect();
+    if (settings.autoConnect && canAuto) trayDev.startAuto(); // 次に切れたときは、自動でつなぎ直す
+  } catch (e) { if (e.name !== 'NotFoundError') $('trayerr').textContent = `接続できませんでした: ${e.message}`; } // NotFoundError = 選択画面を閉じた
 });
 $('traycal').addEventListener('click', () => {
   if (state.phase === 'play') needCalib = true; // ゲーム中: 時間を止めて、補正してから再開
@@ -843,18 +962,23 @@ for (const [id, k] of [['axswap', 'swap'], ['axflipx', 'flipX'], ['axflipz', 'fl
 if (MOCK) $('traylabel').textContent = 'お盆(模擬)';
 
 const STATE_LABEL = { idle: '未接続', connecting: '接続中…', connected: '接続済み', lost: '値が届かない(復帰待ち)' };
+const trayLabel = () => (trayDev.state === 'idle' && trayDev.searching ? 'お盆を探しています…' : STATE_LABEL[trayDev.state]);
 let trayUiT = 0;
 function drawTray(t) {
   // 画面の上に出す案内: ゼロ点補正、接続が切れたとき
   const ov = $('trayov');
   let msg = '', sub = '', bar = false;
   if (calib.active) { msg = calib.msg; sub = calib.sub; bar = true; }
-  else if (inputMode === 'tray' && state.phase === 'play') {
+  else if (inputMode === 'tray' && state.phase === 'play' && !paused) {
     if (trayDev.state === 'lost') {
       msg = 'お盆から値が届きません。復帰を待っています…';
-      sub = 'Bluetooth の接続か、センサーの配線(SDA・SCL・VCC・GND)が外れていないか確かめてください。戻ったら、ゼロ点補正をしてから再開します';
+      sub = 'センサーが止まったときは、お盆が自動で電源を入れ直します。戻ったら、そのまま再開します';
     }
-    else if (trayDev.state === 'idle') { msg = 'お盆との接続が切れました'; sub = '右の「接続」を押して、つなぎ直してください。つながったら、ゼロ点補正をしてから再開します'; }
+    else if (trayDev.state === 'idle') {
+      msg = trayDev.searching ? 'お盆を探しています…' : 'お盆との接続が切れました';
+      sub = trayDev.searching ? 'お盆の電源が入っているか確かめてください。見つかったら自動でつなぎ、ゼロ点補正をしてから再開します'
+        : '右上の歯車 → 操作 →「お盆を探す」で、つなぎ直してください';
+    }
     else if (trayDev.state === 'connecting') msg = '接続しています…';
     else if (needCalib) msg = 'ゼロ点補正の準備中…';
   }
@@ -866,12 +990,20 @@ function drawTray(t) {
     $('calfill').style.width = `${(calib.prog * 100).toFixed(0)}%`;
   }
 
-  // 右のパネル(10回/秒)
-  if (inputMode !== 'tray' || t - trayUiT < 100) return;
+  // 設定の画面・タイトルの表示(10回/秒)
+  if (t - trayUiT < 100) return;
   trayUiT = t;
-  const st = $('traystate'), s = trayDev.state;
-  st.textContent = STATE_LABEL[s]; st.className = `pill ${s}`;
-  $('trayconn').textContent = s === 'connected' || s === 'lost' ? '切断' : '接続';
+  const s = trayDev.state, searching = s === 'idle' && trayDev.searching;
+  const ts = $('title-status');
+  const tsHtml = inputMode === 'tray'
+    ? `お盆コントローラー <span class="pill ${searching ? 'searching' : s}">${trayLabel()}</span>`
+    : 'スティック・キーボードで遊びます';
+  if (ts.innerHTML !== tsHtml) ts.innerHTML = tsHtml;
+  if (!$('screen-stage').classList.contains('hidden')) updateStageWarn();
+  if (inputMode !== 'tray' || !settingsOpen()) return;
+  const st = $('traystate');
+  st.textContent = trayLabel(); st.className = `pill ${searching ? 'searching' : s}`;
+  $('trayconn').textContent = s === 'connected' || s === 'lost' ? '切断' : 'お盆を探す';
   $('trayconn').disabled = s === 'connecting';
   $('traycal').disabled = s !== 'connected' || calib.active;
   const g = trayDev.stats;
@@ -886,10 +1018,12 @@ function drawTray(t) {
       `直近の最小〜最大: 左右 ${f(trayView.p.minX)}〜${f(trayView.p.maxX)}° / 前後 ${f(trayView.p.minZ)}〜${f(trayView.p.maxZ)}°${note}`
     : 'まだ値を受け取っていません';
 }
-if (MOCK) setInputMode('tray');
+// 起動: 保存した入力に戻す(お盆なら、自動接続を始める)
+setInputMode(MOCK ? 'tray' : settings.inputMode);
+applySound();
 
 window.__tray = { tray: trayDev, calib, axisCfg, calibrate, setInputMode, get mode() { return inputMode; }, get needCalib() { return needCalib; } };
 if (MOCK) window.__simTray = trayDev; // テスト用: drop(ms) / spike(x, z, ms) / setTarget(x, z)
-window.__game = { state, reset, setP, run, walker, rig, rest, camera, tryEvent, selectStage, get biz() { return biz; } };
+window.__game = { state, reset, setP, run, walker, rig, rest, camera, tryEvent, selectStage, startStage, toTitle, openSettings, closeSettings, settings, get biz() { return biz; }, get paused() { return paused; } };
 window.__bgm = bgm; // テスト用
 requestAnimationFrame(frame);
