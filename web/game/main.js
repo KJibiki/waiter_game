@@ -1,6 +1,6 @@
 import * as THREE from './lib/three.module.js';
 import { MASS, X0, DANGER_MIN, DEAD, DANGER_SEC, WEIGHT_RAMP, itemMass, ease, loadAngle, tilt, mag, Judge } from './logic.js';
-import { WALK_SPEED, WALK_ACC, ROOM, NODES, TABLES, STOPS, ZONES, FLOOR_Y, SALAD, BAR_SEAT, routeBetween, orderStops, placeOf, Walker, yawOf, setLayout, layoutName, tableName } from './stage.js';
+import { WALK_SPEED, WALK_ACC, ROOM, NODES, TABLES, STOPS, ZONES, FLOOR_Y, SALAD, BAR_SEAT, routeBetween, orderStops, placeOf, findPath, pathPoints, Walker, yawOf, setLayout, layoutName, tableName } from './stage.js';
 import { RestaurantView } from './stage3d.js';
 import { Restaurant } from './restaurant.js';
 import { Business, STAGES, PHASE_LABEL, TILT, LOSS_LABEL, countLoss, scoreOf, fmtClock, fmtLeft } from './business.js';
@@ -157,7 +157,7 @@ let biz = new Business(STAGES[stageIdx]);
 const lim = () => biz.s.tilt ?? TILT; // このステージの傾きの閾値 { danger, dead }
 const newRestaurant = () => new Restaurant(TABLES.map((t) => ({ id: t.id, min: t.min, cap: t.cap })), Math.random, { flow: true, patience: Infinity, T: { ...STAGES[stageIdx].rest, heat: [1e9, 1e9] } }); // 料理は冷めない・お客さんは帰らない
 const rest = newRestaurant();
-const newRun = () => ({ biasA: 0, mode: 'turn', at: 'K', to: null, dest: null, legs: [], tasks: [], workT: 0, settleT: 0, step: 'drop', chooseT: 0, pref: null, loading: false, loadWait: 0, msg: '', msgT: 0 });
+const newRun = () => ({ lostLoad: false, biasA: 0, mode: 'turn', at: 'K', to: null, dest: null, legs: [], tasks: [], workT: 0, settleT: 0, step: 'drop', chooseT: 0, pref: null, loading: false, loadWait: 0, msg: '', msgT: 0 });
 const run = newRun();
 
 function runReset() {
@@ -315,12 +315,49 @@ const settled = () => state.items.every((i) => i.state === 'landed' && state.t -
 
 function goTo(stop) { run.to = stop; run.mode = 'walk'; walker.go(routeBetween(run.at, stop)); }
 function depart() {
+  // 積んでいる途中で落として、何も残らなかった: そのまま行っても意味がないので、行き先を選び直す
+  if (run.lostLoad) { run.lostLoad = false; if (trayCount() === 0) { run.step = 'choose'; run.chooseT = 0; run.pref = null; return; } }
   const d = run.dest;
   if (d === 'H') {
     const plan = hallPlan(run.at);
     if (!plan.length) { run.step = 'choose'; run.chooseT = 0; run.pref = null; say('ホールには、運ぶ物も片づける物もありません'); return; }
     run.legs = plan; goTo(run.legs.shift());
   } else goTo(d);
+}
+
+// ---- 途中で落としたとき ----
+// 運んでいた物がなくなったので、元の行き先へ手ぶらで向かうのはやめて、行き先を選び直す
+//   歩いている途中: いま向かっている通路の点から、新しい行き先へ
+//   積んでいる途中: 積み終わって何も残っていなければ、その場で選び直す(depart)
+//   降ろしている途中(ホールを回っている): 残りの回り先を、片づけだけで作り直す
+function pickAfterDrop() {
+  const w = rest.wash, ready = rest.readyCount();
+  const sc = {
+    K: 2.7 * ready + 0.5 * rest.cookDirty,                                                  // 作り直した料理・出来上がった料理を取りに行く
+    H: rest.dirtyTables().length + (rest.lobby.length ? 2.5 * blockedTables().length : 0), // 片づけに行く
+    W: 0.3 * (w.clean + 1.5 * w.cleanK) + (w.cleanS > 0 ? 2 : 0),                         // 洗い終わった物を取りに行く
+  };
+  let best = 'K', bs = 0;
+  for (const k of ['K', 'H', 'W']) if (sc[k] > bs) { bs = sc[k]; best = k; }
+  return best;
+}
+const PLACE_NAME = { K: 'キッチン', H: 'ホール', W: '洗い場' };
+function rerouteAfterDrop() {
+  if (run.mode === 'work') {
+    if (run.step === 'load') run.lostLoad = true;
+    else if (run.step === 'drop' && run.legs.length) run.legs = hallPlan(run.at).filter((st) => st !== run.at);
+    return;
+  }
+  // 歩いている途中、または着いて向きを変えているところ: いま向かっている通路の点から出直す
+  const nxt = run.mode === 'walk' && walker.pts.length ? walker.pts[0] : [walker.x, walker.z];
+  const near = Object.keys(NODES).reduce((b, k) => (Math.hypot(NODES[k][0] - nxt[0], NODES[k][1] - nxt[1]) < Math.hypot(NODES[b][0] - nxt[0], NODES[b][1] - nxt[1]) ? k : b));
+  let d = pickAfterDrop(), legs = [];
+  if (d === 'H') { legs = hallPlan(run.at); if (!legs.length) d = 'K'; }
+  run.dest = d; run.legs = legs; run.lostLoad = false;
+  const stop = d === 'H' ? run.legs.shift() : d;
+  run.to = stop; run.mode = 'walk';
+  walker.go([[walker.x, walker.z], ...pathPoints(findPath(near, STOPS[stop].node))]);
+  say(`落としたので、行き先を変えます: ${PLACE_NAME[d]}へ`);
 }
 
 function updateRun(dt) {
@@ -703,6 +740,7 @@ function startFalling(G) {
     // 続ける: 落ちた物を片づけ、少しの間(立て直し)は傾きで落ちない
     for (const it of state.items) { it.mesh.parent && it.mesh.parent.remove(it.mesh); it.mark && it.mark.parent && it.mark.parent.remove(it.mark); }
     state.items = []; state.judge = new Judge(lim()); state.slideG = null; state.graceT = GRACE_SEC; state.phase = 'play';
+    rerouteAfterDrop();
     fx.floatText(lost.meal ? `作り直しだ… −${lost.pts}` : `−${lost.pts}`, '#ffb3a8');
   }, final ? 2600 : 2000);
 }
