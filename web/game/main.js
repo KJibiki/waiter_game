@@ -1,6 +1,6 @@
 import * as THREE from './lib/three.module.js';
 import { MASS, X0, DANGER_MIN, DEAD, DANGER_SEC, WEIGHT_RAMP, itemMass, ease, loadAngle, tilt, mag, Judge } from './logic.js';
-import { ROOM, NODES, TABLES, STOPS, ZONES, FLOOR_Y, SALAD, BAR_SEAT, routeBetween, orderStops, placeOf, Walker, yawOf, setLayout, layoutName, tableName } from './stage.js';
+import { WALK_SPEED, WALK_ACC, ROOM, NODES, TABLES, STOPS, ZONES, FLOOR_Y, SALAD, BAR_SEAT, routeBetween, orderStops, placeOf, Walker, yawOf, setLayout, layoutName, tableName } from './stage.js';
 import { RestaurantView } from './stage3d.js';
 import { Restaurant } from './restaurant.js';
 import { Business, STAGES, PHASE_LABEL, TILT, GROUP_W, fmtClock, fmtLeft } from './business.js';
@@ -336,14 +336,15 @@ function updateRun(dt) {
       if (idle && !run.loading) { run.settleT += dt; if (run.settleT >= 0.6) depart(); } else run.settleT = 0;
     }
   } else if (run.mode === 'walk') {
-    if (walker.update(dt)) { run.mode = 'turn'; run.at = run.to; }
+    if (walker.update(dt, WALK_SPEED * (hurrying() ? HURRY : 1), WALK_ACC * (hurrying() ? HURRY : 1))) { run.mode = 'turn'; run.at = run.to; }
   }
 }
 
 // ---------- 入力 ----------
 const keys = new Set();
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'Space') { setP(0, 0); e.preventDefault(); return; }
+  if (e.code === 'Space') { hurryKey = true; e.preventDefault(); return; } // 押している間だけ早歩き
+  if (e.code === 'KeyR' && !e.ctrlKey && !e.metaKey) { setP(0, 0); return; } // 傾きを 0 に戻す
   if (e.code.startsWith('Arrow')) { keys.add(e.code); e.preventDefault(); }
   if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
     if (e.code === 'KeyK') pickDest('K'); else if (e.code === 'KeyH') pickDest('H'); else if (e.code === 'KeyJ') pickDest('W');
@@ -353,7 +354,12 @@ window.addEventListener('keydown', (e) => {
 for (const b of document.querySelectorAll('#dest button')) b.addEventListener('click', () => pickDest(b.dataset.p));
 function toggleMap() { $('rmapbox').classList.toggle('big'); }
 $('rmapbox').addEventListener('click', toggleMap);
-window.addEventListener('keyup', (e) => keys.delete(e.code));
+window.addEventListener('keyup', (e) => { keys.delete(e.code); if (e.code === 'Space') hurryKey = false; });
+window.addEventListener('blur', () => { hurryKey = false; keys.clear(); });
+// 早歩き: スペース(またはゲームパッドの A・RB)を押している間だけ、歩く速さが HURRY 倍
+const HURRY = 1.3;
+let hurryKey = false, hurryPad = false;
+const hurrying = () => hurryKey || hurryPad || !!window.__hurry;
 const STICK_MAX = 45; // スティックを端まで倒したときの板の傾き(°)
 const TRAY_MAX = 60;  // お盆(BLE)のときの上限。現実の板は、ゲーム上より大きく傾くため
 // 入力: 'stick'(スティック・キーボード・ゲームパッド)/ 'tray'(お盆、BLE)
@@ -384,8 +390,10 @@ stickEl.addEventListener('pointerup', stickEnd); stickEl.addEventListener('point
 let padActive = false;
 function readGamepad() {
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  hurryPad = false;
   for (const p of pads) {
     if (!p) continue;
+    if (p.buttons[0]?.pressed || p.buttons[5]?.pressed) hurryPad = true; // A・RB で早歩き
     let ax = p.axes[0] || 0, ay = p.axes[1] || 0;
     if (Math.hypot(ax, ay) < 0.1) { if (padActive) { padActive = false; setP(0, 0); } continue; }
     const len = Math.hypot(ax, ay); if (len > 1) { ax /= len; ay /= len; }
@@ -1053,7 +1061,7 @@ function drawRestaurantMap() {
   // 文字: いまの状態
   let label;
   if (run.msg && state.t - run.msgT < 2.5) label = run.msg;
-  else if (run.mode === 'walk') label = `${STOPS[run.to].label} へ向かっています${run.legs.length ? `(あと ${run.legs.length} か所)` : ''}`;
+  else if (run.mode === 'walk') label = `${hurrying() ? '🏃 早歩きで ' : ''}${STOPS[run.to].label} へ向かっています${run.legs.length ? `(あと ${run.legs.length} か所)` : ''}`;
   else if (run.mode === 'work' && run.step === 'load') label = `${PLACE[run.dest]} へ行く準備中`;
   else label = `${STOPS[run.at].label}で作業中${run.pref ? ` / 次は ${PLACE[run.pref]}` : ''}`;
   if ($('route').textContent !== label) $('route').textContent = label;

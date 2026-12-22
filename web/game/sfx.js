@@ -94,8 +94,8 @@ export function createSfx(ctx, getLevel = () => 1) {
   const play = (fn) => (...args) => { setLevel(); fn(...args); };
 
   return {
-    // お盆に置く: 陶器が触れ合う、カチャ
-    place: play(() => { const t = now(), p = 0.9 + Math.random() * 0.25; bell({ t, freq: 2300 * p, ratio: 1.47, index: 0.6, vol: 0.12, dur: 0.12, wet: 0.08 }); bell({ t: t + 0.025, freq: 3100 * p, ratio: 2.76, index: 0.4, vol: 0.06, dur: 0.08, wet: 0.08 }); hiss({ t, dur: 0.03, vol: 0.08, freq: 5000, q: 2, wet: 0 }); }),
+    // お盆に置く: 短い「コッ」(前の版と同じ音。残響なし)
+    place: play(() => { const t = now(); voice({ t, freq: 1150, type: 'triangle', vol: 0.25, a: 0.001, dur: 0.05, wet: 0 }); voice({ t, freq: 620, type: 'square', vol: 0.06, a: 0.001, dur: 0.06, wet: 0 }); hiss({ t, dur: 0.03, vol: 0.12, type: 'highpass', freq: 3000, a: 0.001, wet: 0 }); }),
     // 渡した: カラン
     serve: play(() => { const t = now(); bell({ t, freq: f('E6'), ratio: 3.5, index: 1.2, vol: 0.09, dur: 0.5 }); bell({ t: t + 0.07, freq: f('A5') * 2, ratio: 3.5, index: 1, vol: 0.07, dur: 0.6 }); }),
     // 割れる: 鈍い音のあと、破片が散らばる
