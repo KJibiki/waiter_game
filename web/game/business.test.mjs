@@ -145,4 +145,16 @@ assert.ok(bad.visits <= 6, '片づけないと、席は1回しか使えないは
   m.drop(false); assert.equal(m.overReason(), null);
   m.drop(true); assert.equal(m.overReason(), 'food');
 }
+// ---- ピーク: 始まりに何組かが押し寄せ、ピークの間は来る間隔が短い ----
+{
+  const st = STAGES[3], b = new Business(st, rng), seen = { n: 0 };
+  const fake = { arrive() { seen.n++; } };
+  while (b.t < b.peakAt - 0.5) b.update(0.5, fake);
+  const before = seen.n;
+  b.update(0.5, fake);
+  assert.ok(seen.n - before >= 1);
+  while (b.t < b.peakAt + st.rush * 2.5) b.update(0.5, fake);
+  assert.ok(seen.n - before >= st.rush);
+  assert.ok(b.intervalAt(b.peakAt + 5) <= st.interval.business / 3);
+}
 console.log('business tests passed');

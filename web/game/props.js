@@ -27,10 +27,31 @@ const matPanFaceDirty = new THREE.MeshStandardMaterial({ color: 0x3a2e24, roughn
 const matGrease = new THREE.MeshStandardMaterial({ color: 0x6b4a1e, roughness: 0.4 });
 const matGrip = new THREE.MeshStandardMaterial({ color: 0x5a3a1e, roughness: 0.8 });
 const saladGeo = new THREE.CylinderGeometry(0.14, 0.11, 0.025, 28);
-const matSalad = new THREE.MeshStandardMaterial({ color: 0xcfe9c4, roughness: 0.35 });
-const matSaladDirty = new THREE.MeshStandardMaterial({ color: 0xa9b894, roughness: 0.5 });
+const matSalad = new THREE.MeshStandardMaterial({ color: 0xf7faf5, roughness: 0.25 });           // 洗ったサラダ皿: 真っ白
+const matSaladDirty = new THREE.MeshStandardMaterial({ color: 0xe6dcc2, roughness: 0.55 });      // 使ったサラダ皿: くすんだ色
+// 使った物の汚れ: ソース・脂・食べ残し・ドレッシング
+const matSauce = new THREE.MeshStandardMaterial({ color: 0x8e3a16, roughness: 0.3 });
+const matFat = new THREE.MeshStandardMaterial({ color: 0xf0e2c0, roughness: 0.6 });
+const matDressing = new THREE.MeshStandardMaterial({ color: 0xe8862e, roughness: 0.3 });
+const matMayo = new THREE.MeshStandardMaterial({ color: 0xfaf3dc, roughness: 0.4 });
+const matStraw = new THREE.MeshStandardMaterial({ color: 0xd8342a, roughness: 0.5 });
+const matNapkin = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
+const blob = (r, mat, x, y, z, sx = 1, sz = 1) => { const m = new THREE.Mesh(new THREE.CircleGeometry(r, 14), mat); m.rotation.x = -Math.PI / 2; m.scale.set(sx, sz, 1); m.position.set(x, y, z); return m; };
+// 鉄板の上の食べ残し(いちばん上の1枚だけに付ける)
+function dirtyIron(g, y) {
+  g.add(blob(0.09, matSauce, -0.04, y, 0.02, 1.6, 1.0), blob(0.05, matSauce, 0.1, y + 0.001, -0.06, 1.3, 0.8), blob(0.035, matSauce, 0.13, y + 0.001, 0.08));
+  const fat = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.02, 0.035), matFat); fat.position.set(-0.08, y + 0.01, -0.05); fat.rotation.y = 0.7; g.add(fat);
+  const corn = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), matCorn); corn.position.set(0.05, y + 0.012, 0.07); g.add(corn);
+  const corn2 = corn.clone(); corn2.position.set(0.08, y + 0.012, 0.05); g.add(corn2);
+  const nap = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.025, 0.06), matNapkin); nap.position.set(0.12, y + 0.014, -0.01); nap.rotation.set(0.2, -0.5, 0.15); g.add(nap); // 丸めた紙ナプキン
+}
+// サラダ皿の食べ残し
+function dirtySalad(g, y) {
+  g.add(blob(0.06, matDressing, -0.02, y, 0.01, 1.4, 0.9), blob(0.035, matMayo, 0.05, y + 0.001, -0.04), blob(0.025, matDressing, 0.06, y + 0.001, 0.05));
+  for (const [x, z, r] of [[-0.06, -0.04, 0.4], [0.02, 0.06, 1.6], [0.07, -0.01, 2.6]]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.006, 0.025), matVeg); l.position.set(x, y + 0.005, z); l.rotation.y = r; g.add(l); }
+}
 const matWoodDirty = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
-const matIronDirty = new THREE.MeshStandardMaterial({ color: 0x2a2724, roughness: 0.7, metalness: 0.3 });
+const matIronDirty = new THREE.MeshStandardMaterial({ color: 0x3a2a1f, roughness: 0.8, metalness: 0.2 }); // 焦げと脂でくすんだ鉄板
 const matPelletCold = new THREE.MeshStandardMaterial({ color: 0x4a4744, roughness: 0.8 });
 export const setPelletHot = (g, hot) => { const p = g.userData.pellet; if (p) p.material = hot ? matPelletHotShared : matPelletCold; };
 
@@ -59,11 +80,13 @@ export function makeItemMesh(item) {
       const bd = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.03, 32), item.dirty ? matWoodDirty : matWood); bd.scale.set(1.3, 1, 0.95); bd.position.y = 0.015 + i * 0.06; g.add(bd);
       const ir = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.17, 0.028, 32), item.dirty ? matIronDirty : matIron); ir.scale.set(1.3, 1, 0.95); ir.position.y = 0.044 + i * 0.06; g.add(ir);
     }
+    if (item.dirty) dirtyIron(g, 0.0595 + (item.n - 1) * 0.06);
   } else if (item.kind === 'salad') {
     // サラダバー用の小さな皿
     for (let i = 0; i < item.n; i++) {
       const p = new THREE.Mesh(saladGeo, item.dirty ? matSaladDirty : matSalad); p.position.y = 0.014 + i * 0.03; g.add(p);
     }
+    if (item.dirty) dirtySalad(g, 0.0275 + (item.n - 1) * 0.03);
   } else if (item.kind === 'cook') {
     // 調理器具: キッチンで使ったフライパン(浅い本体と、長い持ち手)。洗い場で洗って、キッチンに戻す(お客さんには出さない)
     for (let i = 0; i < (item.n || 1); i++) {   // 入れ子にして重ねる(持ち手は同じ向き)
@@ -79,6 +102,10 @@ export function makeItemMesh(item) {
   } else {
     const c = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.07, 0.2, 24), matCup); c.position.y = 0.1; g.add(c);
     if (item.kind === 'cupWater') { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.065, 0.14, 24), matWater); w.position.y = 0.08; g.add(w); }
+    else { // 飲み終わったコップ: 底に少し残った水と、ささったストロー
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.066, 0.02, 24), matWater); w.position.y = 0.012; g.add(w);
+      const st = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.3, 8), matStraw); st.position.set(0.03, 0.16, 0); st.rotation.z = -0.3; g.add(st);
+    }
   }
   return g;
 }

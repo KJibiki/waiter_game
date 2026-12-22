@@ -36,7 +36,11 @@ const view = new RestaurantView(scene);
 
 const tray = new THREE.Group(); rig.add(tray);
 const TRAY_TOP = 0.03;
-tray.add(new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.06, 64), new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.7 })));
+const trayDisk = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.06, 64), new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.7 })); tray.add(trayDisk);
+// ピークタイムは、お盆が大きくなる(一度に多く運べるが、端に置いた物の重さが効いて、支えるのが難しい)
+const TRAY_BIG = 1.35;
+let trayS = 1, trayGoal = 1;           // いまのお盆の半径(倍率)と、目指す半径
+const maxItems = () => (trayGoal > 1 ? 14 : 10); // お盆に載せる物の上限
 const rim = new THREE.Mesh(new THREE.TorusGeometry(1, 0.03, 12, 64), new THREE.MeshStandardMaterial({ color: 0x6f4520 }));
 rim.rotation.x = Math.PI / 2; rim.position.y = 0.04; tray.add(rim);
 const hand = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.3, 24), new THREE.MeshStandardMaterial({ color: 0xe0b48f }));
@@ -69,7 +73,7 @@ const FALL_HEIGHT = 1.6;
 // 物が同じ側にたまるので、お盆を大きく傾けて支える必要がある。空きがなければ、向きを広げ、最後はどこでも
 // ただし、載せ終わったときの荷重の傾きが、ステージの上限(rcap)を超える場所は避ける(支えきれなくなるため)。
 function randomPos(kind, mass) {
-  const rmax = 0.93 - markerR(kind); // お盆からはみ出さない範囲で、端まで使う
+  const rmax = 0.93 * Math.min(trayS, trayGoal) - markerR(kind); // お盆からはみ出さない範囲で、端まで使う
   const free = (x, z) => state.items.every((o) => o.onto || Math.hypot(o.x - x, o.z - z) > markerR(o.kind) + markerR(kind) + 0.06);
   // いま載っている物と、これから載る物(しるし・落下中)を、全部の重さで数えた傾き
   const now = loadAngle(state.items.filter((o) => o.state !== 'leaving' && o.state !== 'gone').map((o) => ({ w: o.mass, x: o.x, z: o.z })));
@@ -134,8 +138,6 @@ function mergeInto(it) {
 //   キッチン: 洗った鉄板・調理器具と、冷めた鉄板を置く → 出来上がった料理と、汚れた調理器具を載せる
 //   ホール  : テーブルで料理を渡し、汚れた鉄板・コップ・サラダ皿と、冷めた鉄板を載せる。サラダバーに、洗ったサラダ皿を置く
 //   洗い場  : 汚れた鉄板・サラダ皿・調理器具を下ろす → 洗い終わった物を載せる
-const LOAD_MAX = 10;     // 1回に載せる料理の数
-const MAX_ITEMS = 10;    // お盆に載せる物の上限
 const CLEAN_TAKE = 6;    // 洗い場から持っていく鉄板の枚数の上限
 const CLEAN_STACK = 3;   // 洗った鉄板は、3枚ずつ重ねて運ぶ(重いので)
 const COOK_TAKE = 6;     // 調理器具を1回に運ぶ数の上限
@@ -217,7 +219,7 @@ function beginWork(name) {
     run.tasks.push({ at: 0.3, fn: () => landed().filter((i) => i.table === tid && !i.cold).forEach((it) => leave(it, () => { rest.serve(tid); if (!it.swap) state.served++; })) });
     // 汚れた鉄板・コップ・サラダ皿と、冷めた鉄板を載せる
     run.tasks.push({ at: 1.5, fn: () => {
-      let k = 0, slots = MAX_ITEMS - trayCount();
+      let k = 0, slots = maxItems() - trayCount();
       const add = (spec, take, undo) => {
         if (slots <= 0) return; slots--;
         run.tasks.push({ at: run.workT + 0.1 + k * ITEM_GAP, fn: () => { if (take()) { if (!spawnItem(spec)) undo && undo(); } } }); k++;
@@ -257,7 +259,7 @@ function autoPick() {
   sc.K += 0.7 * rest.readyCount();
   if (rest.lobby.length) sc.H += 2.5 * blockedTables().length; // 入口で待っているお客さんがいる: 席を片づけに行く
   sc.W += 0.3 * (w.clean + 1.5 * w.cleanK + 0.5 * w.cleanS) + 0.5 * rest.cookDirty;
-  if (here === 'K') { sc.H += 2 * Math.min(rest.readyCount(), LOAD_MAX); sc.W += 1.5 * Math.min(rest.cookDirty, COOK_TAKE); sc.K = 0; }
+  if (here === 'K') { sc.H += 2 * Math.min(rest.readyCount(), maxItems()); sc.W += 1.5 * Math.min(rest.cookDirty, COOK_TAKE); sc.K = 0; }
   if (here === 'W') { sc.H += w.cleanS > 0 ? (rest.bar < 10 || rest.saladWaiting() > 0 ? 4 : 2) : 0; sc.K += (w.clean > 0 ? (rest.stock < 4 ? 3 : 1) : 0) + (w.cleanK > 0 ? (rest.cookClean < 3 ? 3 : 1) : 0); sc.W = 0; }
   delete sc[here]; if (!feasible('H')) delete sc.H;
   let best = null, bs = 0;
@@ -289,15 +291,15 @@ function scheduleSpawn(spec, undo, k) { run.tasks.push({ at: run.workT + 0.1 + k
 // キッチン: 出来上がった料理と、汚れた調理器具
 function loadK(dt) {
   const ready = rest.readyCount();
-  if (run.dest === 'H' && ready > 0 && ready < LOAD_MAX && rest.cookingCount() > 0 && run.loadWait < 1.0) { run.loadWait += dt; return; } // もう少しでできる料理を、少し待つ
+  if (run.dest === 'H' && ready > 0 && ready < maxItems() && rest.cookingCount() > 0 && run.loadWait < 1.0) { run.loadWait += dt; return; } // もう少しでできる料理を、少し待つ
   run.loading = false;
-  let slots = MAX_ITEMS - trayCount(), k = 0;
-  for (const o of rest.takeReady(Math.min(LOAD_MAX, slots))) { scheduleSpawn({ kind: o.kind, table: o.table, swap: o.swap }, () => rest.putBack(o), k++); slots--; }
+  let slots = maxItems() - trayCount(), k = 0;
+  for (const o of rest.takeReady(Math.min(maxItems(), slots))) { scheduleSpawn({ kind: o.kind, table: o.table, swap: o.swap }, () => rest.putBack(o), k++); slots--; }
   for (let left = COOK_TAKE; left > 0 && slots > 0 && rest.cookDirty > 0;) { const m = rest.takeDirtyCook(Math.min(COOK_STACK, left)); left -= m; scheduleSpawn({ kind: 'cook', n: m, dirty: true }, () => { rest.cookDirty += m; }, k++); slots--; }
 }
 // 洗い場: 洗ったサラダ皿(サラダバーへ)、洗った調理器具・鉄板(キッチンへ)
 function loadW() {
-  let slots = MAX_ITEMS - trayCount(), k = 0;
+  let slots = maxItems() - trayCount(), k = 0;
   const stacks = (avail, take, spec, back, cap, per = MAX_STACK) => {
     let n = Math.min(cap, avail());
     while (n > 0 && slots > 0) { const m = Math.min(per, n); take(m); n -= m; slots--; scheduleSpawn({ ...spec, n: m }, () => back(m), k++); }
@@ -449,7 +451,7 @@ function reset() {
   state.rStat = { n: 0, sum: 0, max: 0, over13: 0, over20: 0 };
   state.gameId++; state.t = 0; state.served = 0; state.bussed = 0; state.loss = { meal: 0, clean: 0, dirty: 0, pts: 0 }; state.judge = new Judge(lim()); state.graceT = 0; state.phase = 'play'; runReset(); rig.position.set(NODES.K[0], 0, NODES.K[1]); rig.rotation.y = walker.ry;
   setP(0, 0);
-  fx.clearFx(); fx.stopConfetti(); state.peakOn = false; clearTimeout(resultTimer);
+  fx.clearFx(); fx.stopConfetti(); state.peakOn = false; trayS = trayGoal = 1; clearTimeout(resultTimer);
   fx.sign('open', `${STAGES[stageIdx].name}  ${STAGES[stageIdx].clock.join('〜')}`, { onFlip: () => sfx.flip() }); sfx.open();
 }
 function clearTray() {
@@ -629,6 +631,24 @@ function loseItem(it) {
 }
 
 // お盆の物が落ちる。規定の回数に達したらゲームオーバー、そうでなければ、お盆を空にして続ける
+// 荷重の傾きの上限: 物を渡して片側だけが残ると、スティックの端(45°)でも支えきれない傾きになることがある
+// (大きいお盆で起きやすい)。それでは防ぎようがないので、荷重の傾きは LOAD_CAP までにする
+const LOAD_CAP = 40;
+const capLoad = (r) => { const m = Math.hypot(r.x, r.z); return m <= LOAD_CAP ? r : { x: r.x * LOAD_CAP / m, z: r.z * LOAD_CAP / m }; };
+// お盆の大きさ: ピークの間は大きく。終わったら、はみ出す物がなくなってから元に戻す
+function updateTraySize(dt) {
+  const want = state.phase === 'play' && inPeak() ? TRAY_BIG : 1;
+  if (want > trayGoal) { trayGoal = want; fx.floatText('お盆が大きくなった! 一度にたくさん運べる', '#ffd36b'); }
+  else if (want < trayGoal) {
+    const live = state.items.filter((i) => i.state !== 'gone');
+    if (live.length <= 10 && live.every((i) => Math.hypot(i.x, i.z) + markerR(i.kind) <= 0.93)) { trayGoal = want; if (state.phase === 'play') fx.floatText('お盆が元の大きさに戻った', '#cfe8ff'); }
+  }
+  trayS += (trayGoal - trayS) * Math.min(1, dt * 5);
+  if (Math.abs(trayGoal - trayS) < 1e-3) trayS = trayGoal;
+  trayDisk.scale.set(trayS, 1, trayS); rim.scale.set(trayS, trayS, 1);
+  const h = $('mapbox').querySelector('h4'), t = trayGoal > 1 ? 'お盆の上(大きいお盆・14 個まで)' : 'お盆の上';
+  if (h.textContent !== t) h.textContent = t;
+}
 function startFalling(G) {
   // 落とした物を数える(種類ごとにスコアが減る)。料理を載せていたか
   const lost = countLoss(state.items.filter((i) => ['marker', 'falling', 'landed'].includes(i.state)));
@@ -685,7 +705,7 @@ function tryEvent(type) {
     const weight = (t) => t.dirty.p * W_EST.p + t.dirty.s * W_EST.s + t.dirty.c * W_EST.c;
     const src = rest.tables.filter((t) => t.dirty.p >= 2 || (t.dirty.p >= 1 && rest.dirtyOf(t) >= 3) || rest.dirtyOf(t) >= 4).sort((a, b) => weight(b) - weight(a));
     if (!src.length) return false;
-    const tb = src[0], room = MAX_ITEMS - trayCount();
+    const tb = src[0], room = maxItems() - trayCount();
     const parts = [];
     if (tb.dirty.p) parts.push(['plates', Math.min(4, tb.dirty.p)]);
     if (tb.dirty.s) parts.push(['salad', Math.min(MAX_STACK + 3, tb.dirty.s)]);
@@ -748,7 +768,7 @@ function updateFalling(dt) {
       s.vx += ax * dt; s.vz += az * dt;
       it.x += s.vx * dt; it.z += s.vz * dt;
       it.mesh.position.set(it.x, TRAY_TOP, it.z); // お盆の面に沿う(お盆の子のまま)
-      const out = Math.hypot(it.x, it.z) > 1.0 + 0.1;
+      const out = Math.hypot(it.x, it.z) > trayS + 0.1;
       if (out) {
         // 縁を越えた: 世界の座標に移して、滑っていた速さのまま落ちる
         const v = new THREE.Vector3(s.vx, 0, s.vz).applyQuaternion(tray.getWorldQuaternion(new THREE.Quaternion()));
@@ -825,7 +845,8 @@ function step(dt) {
       const evs = rest.log.splice(0); view.guests(evs, rest);
     }
   }
-  R = loadAngle(state.items.filter((i) => i.state === 'landed' || i.state === 'leaving'));
+  updateTraySize(dt);
+  R = capLoad(loadAngle(state.items.filter((i) => i.state === 'landed' || i.state === 'leaving')));
   if (window.__autoBalance && state.phase === 'play') setP(R.x, R.z); // テスト用: 荷重を自動で打ち消す
   const trayPk = inputMode === 'tray' ? updateTrayP() : null;
   G = tilt(R, state.P);
@@ -935,8 +956,13 @@ function drawGauge(R) {
 
   // 上から見た図: 何がどこに置かれるか
 }
+// 使った物の汚れ(お盆の上の図)
+function grime(mp, x, y, col) {
+  mp.fillStyle = col;
+  for (const [dx, dy, r] of [[-12, -8, 9], [10, 6, 7], [14, -10, 5], [-4, 12, 5]]) { mp.beginPath(); mp.arc(x + dx, y + dy, r, 0, Math.PI * 2); mp.fill(); }
+}
 function drawTrayMap() {
-  const mp = $('map').getContext('2d'), k = 210, c = 240;
+  const mp = $('map').getContext('2d'), k = 210 / trayS, c = 240;
   mp.clearRect(0, 0, 480, 480);
   mp.fillStyle = '#e9d3b0'; mp.beginPath(); mp.arc(c, c, k, 0, Math.PI * 2); mp.fill();
   mp.strokeStyle = '#8a5a2b'; mp.lineWidth = 4; mp.stroke();
@@ -955,9 +981,11 @@ function drawTrayMap() {
       mp.fillStyle = '#222'; mp.font = 'bold 24px sans-serif'; mp.textAlign = 'center'; mp.fillText(`${tableName(it.table)}${it.cold ? ' 冷' : ''}`, x, y + 56); mp.textAlign = 'start';
     } else if (it.kind === 'plates') {
       mp.fillStyle = it.dirty ? '#6b5a44' : '#3a3a3e'; mp.strokeStyle = '#a5541f'; mp.lineWidth = 4; mp.beginPath(); mp.ellipse(x, y, 38, 28, 0, 0, Math.PI * 2); mp.fill(); mp.stroke();
+      if (it.dirty) grime(mp, x, y, '#7a3416');
       mp.fillStyle = '#fff'; mp.font = 'bold 26px sans-serif'; mp.textAlign = 'center'; mp.fillText(`×${it.n}`, x, y + 9); mp.textAlign = 'start';
     } else if (it.kind === 'salad') {
-      mp.fillStyle = it.dirty ? '#a9b894' : '#cfe9c4'; mp.strokeStyle = '#3f7d36'; mp.lineWidth = 3; mp.beginPath(); mp.arc(x, y, 28, 0, Math.PI * 2); mp.fill(); mp.stroke();
+      mp.fillStyle = it.dirty ? '#e6dcc2' : '#ffffff'; mp.strokeStyle = '#3f7d36'; mp.lineWidth = 3; mp.beginPath(); mp.arc(x, y, 28, 0, Math.PI * 2); mp.fill(); mp.stroke();
+      if (it.dirty) grime(mp, x, y, '#e8862e');
       mp.fillStyle = '#1f4a1a'; mp.font = 'bold 24px sans-serif'; mp.textAlign = 'center'; mp.fillText(`×${it.n}`, x, y + 8); mp.textAlign = 'start';
     } else if (it.kind === 'cook') {
       mp.fillStyle = it.dirty ? '#8a8580' : '#b8bec4'; mp.strokeStyle = '#444'; mp.lineWidth = 4; mp.beginPath(); mp.arc(x, y, 32, 0, Math.PI * 2); mp.fill(); mp.stroke();
@@ -966,6 +994,7 @@ function drawTrayMap() {
     } else {
       mp.fillStyle = it.kind === 'cupWater' ? '#3b8fd6' : '#fff'; mp.strokeStyle = '#555'; mp.lineWidth = 3;
       mp.beginPath(); mp.arc(x, y, 18, 0, Math.PI * 2); mp.fill(); mp.stroke();
+      if (it.kind === 'cupEmpty') { mp.strokeStyle = '#d8342a'; mp.lineWidth = 4; mp.beginPath(); mp.moveTo(x + 4, y); mp.lineTo(x + 22, y - 18); mp.stroke(); } // ストロー
       if (it.table) { mp.fillStyle = '#222'; mp.font = 'bold 24px sans-serif'; mp.textAlign = 'center'; mp.fillText(tableName(it.table), x, y + 40); mp.textAlign = 'start'; }
     }
   }

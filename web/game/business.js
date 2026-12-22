@@ -14,7 +14,7 @@ export const STAGES = [
     id: 1, name: '平日のランチ', clock: ['11:00', '14:00'], tutorial: true, // 練習: 2人までの組だけ。傾きの閾値がゆるい
     groups: [[1, 0.4], [2, 0.6]], tilt: { danger: 17, dead: 27 },
     open: 30, business: 170, closing: 40,                // 合計 4 分
-    interval: { open: 26, business: 22, peak: 18 },      // お客さん(1組)が来る間隔の平均(秒)
+    interval: { open: 26, business: 22, peak: 7 }, rush: 5, // お客さん(1組)が来る間隔の平均(秒)。rush: ピークの始まりに、続けて来る組の数
     peak: [0.35, 0.7],                                   // 営業の中で、混む時間(割合)
     limits: { drop: 3 },
     event: { every: 60, put: 0.5 },                      // 突発イベントの間隔の平均(秒)と、「置く」の割合(残りは「取る」)
@@ -24,7 +24,7 @@ export const STAGES = [
   {
     id: 2, name: '平日のディナー', clock: ['17:00', '21:00'],
     open: 30, business: 190, closing: 40,                // 約 4.5 分
-    interval: { open: 25, business: 21, peak: 17.5 },
+    interval: { open: 25, business: 21, peak: 6 }, rush: 6,
     peak: [0.3, 0.7],
     limits: { drop: 3 },
     event: { every: 45, put: 0.5 },
@@ -34,7 +34,7 @@ export const STAGES = [
   {
     id: 3, name: '休日のランチ', clock: ['11:00', '15:00'],
     open: 30, business: 220, closing: 50,                // 5 分
-    interval: { open: 28, business: 24, peak: 20 },
+    interval: { open: 28, business: 24, peak: 5.5 }, rush: 7,
     peak: [0.3, 0.7],
     limits: { drop: 2 },
     event: { every: 38, put: 0.5 },
@@ -44,7 +44,7 @@ export const STAGES = [
   {
     id: 4, name: '休日のディナー', clock: ['17:00', '22:00'],
     open: 30, business: 250, closing: 50,                // 5.5 分
-    interval: { open: 28, business: 24, peak: 20.5 },
+    interval: { open: 28, business: 24, peak: 5 }, rush: 7,
     peak: [0.25, 0.75],
     limits: { drop: 2 },
     event: { every: 30, put: 0.45 },
@@ -55,7 +55,7 @@ export const STAGES = [
     id: 5, name: '肉の日', clock: ['11:00', '21:00'], layout: 'meat', foodOut: true, // 5・6人の組が来る(大きな席が2つ)。料理を落としたら即アウト
     groups: [[1, 0.12], [2, 0.3], [3, 0.2], [4, 0.16], [5, 0.12], [6, 0.1]],
     open: 30, business: 280, closing: 50,                // 6 分
-    interval: { open: 28, business: 24, peak: 20 },
+    interval: { open: 28, business: 24, peak: 6 }, rush: 7,
     peak: [0.2, 0.8],
     limits: { drop: 2 },
     event: { every: 22, put: 0.45 },
@@ -102,6 +102,9 @@ export class Business {
     this.arrived = 0;                     // 来たお客さん(組)
     this.nextArrive = 2;                  // 最初のお客さんは、開店してすぐ
     this.nextEvent = stage.open + this.gap(stage.event.every);
+    // ピークの始まりに、何組かが続けて押し寄せる(満席にする)
+    this.peakAt = stage.open + stage.business * (stage.peak?.[0] ?? 1);
+    this.rushLeft = stage.rush ?? 0; this.nextRush = this.peakAt;
   }
   get total() { return this.s.open + this.s.business + this.s.closing; }
   get left() { return Math.max(0, this.total - this.t); }
@@ -123,7 +126,10 @@ export class Business {
     return k >= this.s.peak[0] && k < this.s.peak[1] ? iv.peak : iv.business;
   }
   gap(mean) { return mean * (0.6 + 0.8 * this.rng()); }
+  inPeak(t = this.t) { const k = (t - this.s.open) / this.s.business; return this.phaseAt(t) === 'business' && k >= this.s.peak[0] && k < this.s.peak[1]; }
   groupSize() {
+    // ピークは、1人のお客さんも多い(カウンター席まで埋まる)
+    if (this.inPeak() && this.rng() < (this.s.peakSolo ?? 0.35)) return 1;
     let r = this.rng();
     for (const [n, w] of this.s.groups || GROUP_W) { if (r < w) return n; r -= w; }
     return 2;
@@ -143,6 +149,7 @@ export class Business {
       rest.arrive(this.groupSize()); this.arrived++;
       this.nextArrive += this.arrived === 1 ? 6 : this.gap(iv); // 開店すぐは、2組が続けて来る
     }
+    while (this.rushLeft > 0 && this.t >= this.nextRush) { rest.arrive(this.groupSize()); this.arrived++; this.rushLeft--; this.nextRush += 2.5; }
     return out;
   }
 
