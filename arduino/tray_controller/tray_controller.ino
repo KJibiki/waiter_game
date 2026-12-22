@@ -95,6 +95,12 @@ uint16_t sampleCount = 0, sendCount = 0;
 uint32_t lastDebugMs = 0;
 uint16_t errCount = 0;      // 読み取りの失敗(毎秒の数)
 uint16_t recoverTotal = 0;  // 復帰の処理をした回数(起動からの合計)
+uint16_t powerCycleTotal = 0; // センサーの電源を入れ直した回数(起動からの合計)
+
+// センサーの電源: 動いている / 切っている / 入れて待っている
+enum PwrState { PWR_RUN, PWR_OFF, PWR_WAIT };
+PwrState pwrState = PWR_RUN;
+uint32_t pwrStateMs = 0;
 
 // ---------------------------------------------------------------
 // I2C
@@ -189,6 +195,44 @@ void recoverSensor(const char* reason) {
   lastHealthMs = millis();
 }
 
+// センサーの電源を切る(SENSOR_PWR_PIN を使うとき)。PWR_OFF_MS 後に入れ直し、PWR_ON_WAIT_MS 後に設定し直す。
+// 止まっている間も BLE は動かす(delay で待たない)。値は送らないので、ブラウザは途絶として時間を止める。
+void powerCycleSensor(const char* reason) {
+#if SENSOR_PWR_PIN >= 0
+  powerCycleTotal++;
+  Serial.print("[電源の入れ直し ");
+  Serial.print(powerCycleTotal);
+  Serial.print("] ");
+  Serial.println(reason);
+  // I2C の線から、センサーに電気が回り込まないようにする(プルアップも外す)
+  Wire.end();
+  pinMode(I2C_SDA_PIN, INPUT);
+  pinMode(I2C_SCL_PIN, INPUT);
+  digitalWrite(SENSOR_PWR_PIN, SENSOR_PWR_ON == HIGH ? LOW : HIGH);
+  sensorOk = false;
+  pwrState = PWR_OFF;
+  pwrStateMs = millis();
+#else
+  recoverSensor(reason);
+#endif
+}
+
+void updateSensorPower() {
+#if SENSOR_PWR_PIN >= 0
+  uint32_t ms = millis();
+  if (pwrState == PWR_OFF && ms - pwrStateMs >= PWR_OFF_MS) {
+    digitalWrite(SENSOR_PWR_PIN, SENSOR_PWR_ON);
+    pwrState = PWR_WAIT;
+    pwrStateMs = ms;
+  } else if (pwrState == PWR_WAIT && ms - pwrStateMs >= PWR_ON_WAIT_MS) {
+    pwrState = PWR_RUN;
+    recoverSensor("電源を入れ直したので、設定し直します");
+    lastSensorRetry = millis();
+    if (sensorOk && useGyro) startGyroCal();
+  }
+#endif
+}
+
 // 0.5秒ごとに、センサーの設定が残っているかを確かめる。
 // 電源が一瞬切れるとセンサーはリセットされ、スリープに戻る(読み取りはできるが、値が固まる)。
 void checkSensorHealth() {
@@ -246,13 +290,13 @@ bool sampleSensor(float& outX, float& outZ) {
   }
   readFailCount = 0;
 
-  // 14バイト(加速度・温度・ジャイロ)がまったく同じ値のまま続くことは、ふつうはない(雑音があるため)。
-  // 0.5秒続いたら、センサーが止まっていると見なす。
-  if (memcmp(buf, lastRaw, 14) == 0) {
-    if (++sameCount >= 50) { recoverSensor("センサーの値が0.5秒変わりません(センサーが止まった可能性)"); return false; }
+  // 加速度(6バイト)がまったく同じ値のまま続くことは、ふつうはない(雑音があるため)。
+  // FREEZE_MS(250ms)続いたら、センサーが止まっていると見なし、電源を入れ直す。
+  if (memcmp(buf, lastRaw, 6) == 0) {
+    if (++sameCount >= FREEZE_MS * 1000UL / SAMPLE_US) { powerCycleSensor("加速度の値が 250ms 変わりません(センサーが止まった)"); return false; }
   } else {
     sameCount = 0;
-    memcpy(lastRaw, buf, 14);
+    memcpy(lastRaw, buf, 6);
   }
 
   int16_t raw[7];
@@ -427,6 +471,11 @@ void setup() {
 #if SIM_MODE
   Serial.println("SIM_MODE: センサーを読まず、模擬の角度を送ります");
 #else
+#if SENSOR_PWR_PIN >= 0
+  pinMode(SENSOR_PWR_PIN, OUTPUT);
+  digitalWrite(SENSOR_PWR_PIN, SENSOR_PWR_ON);  // センサーの電源を入れる
+  delay(PWR_ON_WAIT_MS);
+#endif
   startWire();
   sensorOk = initSensor();
   if (sensorOk && useGyro) startGyroCal();
@@ -472,13 +521,15 @@ void loop() {
     sampleSim(millis(), x, z);
     recordSample(x, z);
 #else
-    if (sensorOk) {
+    updateSensorPower();
+    if (pwrState != PWR_RUN) {
+      // 電源を入れ直している途中
+    } else if (sensorOk) {
       if (millis() - lastHealthMs >= 500) { lastHealthMs = millis(); checkSensorHealth(); }
       if (sensorOk && sampleSensor(x, z)) recordSample(x, z);
     } else if (millis() - lastSensorRetry >= 1000) {
-      lastSensorRetry = millis();  // 見つからないときは、1秒ごとにやり直す
-      recoverSensor("センサーを探し直します");
-      if (sensorOk && useGyro) startGyroCal();
+      lastSensorRetry = millis();  // 見つからないときは、1秒ごとに電源から入れ直す
+      powerCycleSensor("センサーが応答しません");
     }
 #endif
   }
@@ -504,6 +555,7 @@ void loop() {
 #if !SIM_MODE
     Serial.print("  err "); Serial.print(errCount);
     Serial.print("  復帰 "); Serial.print(recoverTotal);
+    Serial.print("  電源 "); Serial.print(powerCycleTotal);
     if (!sensorOk) Serial.print("  [センサーなし]");
 #endif
     if (gyroCalibrating) Serial.print(" (cal)");

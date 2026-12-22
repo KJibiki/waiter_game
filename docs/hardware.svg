@@ -58,7 +58,7 @@
     <polyline points="340,270 400,270 420,260 620,260" stroke="#2468d8"/>
   </g>
   <g font-size="13" font-weight="700" text-anchor="middle">
-    <text x="520" y="132" fill="#d3342a">赤: 3.3V → VCC</text>
+    <text x="520" y="132" fill="#d3342a">赤: D7 → VCC(図の線は旧配線の 3.3V)</text>
     <text x="520" y="172" fill="#222">黒: GND → GND</text>
     <text x="520" y="212" fill="#b88700">黄: A5 (SCL) → SCL</text>
     <text x="520" y="252" fill="#2468d8">青: A4 (SDA) → SDA</text>
@@ -80,6 +80,6 @@
     <text x="500" y="611">  追加の抵抗は要りません。</text>
     <text x="500" y="633">・GY-521 のピンをブレッドボードの片側に差し、</text>
     <text x="500" y="651">  同じ列の反対側に、ジャンパー線を差します。</text>
-    <text x="500" y="673">・見つからないときは、VCC を 5V に付け替えます。</text>
+    <text x="500" y="673">・VCC は D7 へ(止まったら電源を入れ直す)。</text>
   </g>
 </svg>
