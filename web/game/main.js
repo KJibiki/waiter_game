@@ -832,7 +832,10 @@ function step(dt) {
   if (state.phase === 'play') {
     // お盆のときは、30ms の間の最小・最大から、一瞬の傾きも判定に使う
     if (!frozen && state.graceT > 0) state.graceT -= dt; // 落としたあとの立て直し
-    const over = frozen || state.graceT > 0 ? false : state.judge.step(G, dt, trayPk ? peakTilt(R, trayPk) : undefined);
+    // お盆に何も載っていなければ、傾けても落とす物がないので、判定しない
+    const empty = !state.items.some((i) => i.state === 'landed' || i.state === 'falling');
+    if (empty) state.judge.dangerT = 0;
+    const over = frozen || empty || state.graceT > 0 ? false : state.judge.step(G, dt, trayPk ? peakTilt(R, trayPk) : undefined);
     if (over) startFalling(G);
     else if (biz.phase === 'closed') endClear();
     if (!frozen) { // 難しさの目安: 荷重による傾き |R| の記録
