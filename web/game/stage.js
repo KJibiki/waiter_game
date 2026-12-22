@@ -43,6 +43,15 @@ export const ZONES = {
   hall: { x0: -10.5, x1: 10.5, z0: -3.4, z1: 7.2 },
 };
 
+// お客さんの歩く道: 店の外(入口の前) → 入口 → 席の横の通路 → 席の前。サラダバーとボックス席をよけて歩く
+export const DOOR = { x: 0, z: 14 };
+export const OUTSIDE = { z: 15.4 }; // 店の外で並ぶ列(入口の右側)
+export function guestPath(tableId) {
+  const t = TABLES.find((o) => o.id === tableId);
+  const side = t.x < 0 ? -3 : t.x > 0 ? 3 : (tableId % 2 ? -3 : 3);
+  return [[0, OUTSIDE.z], [0, 12.6], [side, 7.2], [side, 2], [t.x, 2], [t.x, t.z + (t.face[1] > 0 ? -1.6 : 1.6)]];
+}
+
 // 立ち止まる場所
 export const STOPS = {
   K: { name: 'K', label: 'キッチン', node: 'K', face: [0, -1] },

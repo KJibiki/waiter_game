@@ -15,15 +15,22 @@ const matCarrot = new THREE.MeshStandardMaterial({ color: 0xe8741c, roughness: 0
 const matVeg = new THREE.MeshStandardMaterial({ color: 0x4f9a3c, roughness: 0.8 });
 const matWater = new THREE.MeshStandardMaterial({ color: 0x3b8fd6, roughness: 0.1 });
 const plateGeo = new THREE.CylinderGeometry(0.2, 0.17, 0.035, 32);
+// フライパン
+const panGeo = new THREE.CylinderGeometry(0.17, 0.13, 0.05, 32, 1, true);
+const panFaceGeo = new THREE.CircleGeometry(0.155, 32);
+const panRodGeo = new THREE.CylinderGeometry(0.014, 0.018, 0.16, 10);
+const panGripGeo = new THREE.CylinderGeometry(0.024, 0.02, 0.16, 12);
+const matPan = new THREE.MeshStandardMaterial({ color: 0x9aa1a8, roughness: 0.35, metalness: 0.7, side: THREE.DoubleSide });
+const matPanDirty = new THREE.MeshStandardMaterial({ color: 0x6f6a62, roughness: 0.6, metalness: 0.5, side: THREE.DoubleSide });
+const matPanFace = new THREE.MeshStandardMaterial({ color: 0x2c2d31, roughness: 0.45, metalness: 0.3 });
+const matPanFaceDirty = new THREE.MeshStandardMaterial({ color: 0x3a2e24, roughness: 0.7 });
+const matGrease = new THREE.MeshStandardMaterial({ color: 0x6b4a1e, roughness: 0.4 });
+const matGrip = new THREE.MeshStandardMaterial({ color: 0x5a3a1e, roughness: 0.8 });
 const saladGeo = new THREE.CylinderGeometry(0.14, 0.11, 0.025, 28);
 const matSalad = new THREE.MeshStandardMaterial({ color: 0xcfe9c4, roughness: 0.35 });
 const matSaladDirty = new THREE.MeshStandardMaterial({ color: 0xa9b894, roughness: 0.5 });
 const matWoodDirty = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
 const matIronDirty = new THREE.MeshStandardMaterial({ color: 0x2a2724, roughness: 0.7, metalness: 0.3 });
-const matPot = new THREE.MeshStandardMaterial({ color: 0xb8bec4, roughness: 0.35, metalness: 0.6 });
-const matPotDirty = new THREE.MeshStandardMaterial({ color: 0x8a8580, roughness: 0.6, metalness: 0.4 });
-const matPotInside = new THREE.MeshStandardMaterial({ color: 0xdfe3e6, roughness: 0.4, metalness: 0.5 });
-const matDirtyInside = new THREE.MeshStandardMaterial({ color: 0x5a3a1c, roughness: 0.9 });
 const matPelletCold = new THREE.MeshStandardMaterial({ color: 0x4a4744, roughness: 0.8 });
 export const setPelletHot = (g, hot) => { const p = g.userData.pellet; if (p) p.material = hot ? matPelletHotShared : matPelletCold; };
 
@@ -58,13 +65,16 @@ export function makeItemMesh(item) {
       const p = new THREE.Mesh(saladGeo, item.dirty ? matSaladDirty : matSalad); p.position.y = 0.014 + i * 0.03; g.add(p);
     }
   } else if (item.kind === 'cook') {
-    // 調理器具(深い鍋と、持ち手)
-    const col = item.dirty ? matPotDirty : matPot;
-    for (let i = 0; i < (item.n || 1); i++) {   // 入れ子にして重ねる
-      const y0 = i * 0.07;
-      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.14, 0.17, 24), col); pot.position.y = 0.085 + y0; g.add(pot);
-      const inner = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.135, 0.01, 24), item.dirty ? matDirtyInside : matPotInside); inner.position.y = 0.168 + y0; g.add(inner);
-      for (const sx of [-1, 1]) { const h = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.025, 0.04), matIron); h.position.set(sx * 0.2, 0.13 + y0, 0); g.add(h); }
+    // 調理器具: キッチンで使ったフライパン(浅い本体と、長い持ち手)。洗い場で洗って、キッチンに戻す(お客さんには出さない)
+    for (let i = 0; i < (item.n || 1); i++) {   // 入れ子にして重ねる(持ち手は同じ向き)
+      const y0 = i * 0.035;
+      const body = new THREE.Mesh(panGeo, item.dirty ? matPanDirty : matPan); body.position.y = 0.025 + y0; g.add(body);
+      const face = new THREE.Mesh(panFaceGeo, item.dirty ? matPanFaceDirty : matPanFace); face.rotation.x = -Math.PI / 2; face.position.y = 0.052 + y0; g.add(face);
+      if (item.dirty) for (const [dx, dz, r] of [[0.04, 0.03, 0.035], [-0.05, -0.02, 0.025], [0.0, -0.06, 0.02]]) { // こげ・油よごれ
+        const sp = new THREE.Mesh(new THREE.CircleGeometry(r, 12), matGrease); sp.rotation.x = -Math.PI / 2; sp.position.set(dx, 0.054 + y0, dz); g.add(sp);
+      }
+      const rod = new THREE.Mesh(panRodGeo, matIron); rod.rotation.z = Math.PI / 2 - 0.18; rod.position.set(0.24, 0.06 + y0, 0); g.add(rod);
+      const grip = new THREE.Mesh(panGripGeo, matGrip); grip.rotation.z = Math.PI / 2 - 0.18; grip.position.set(0.4, 0.09 + y0, 0); g.add(grip);
     }
   } else {
     const c = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.07, 0.2, 24), matCup); c.position.y = 0.1; g.add(c);

@@ -4,33 +4,63 @@
 // ゲームオーバー(ステージごとの回数): 皿を落とす / 冷めた料理を食べさせる / 席が空かずにお客さんが帰る(人数)
 
 // 時間は秒(現実の時間)。clock は画面に出す店の時刻(始まり、終わり)
+// mass: 物の重さの倍率 / rcap: 載せる物で生まれる傾きの上限(°。これを超える場所には置かない)
+// rest: 店の時間の設定(restaurant.js の T を上書き。eat = 食べる時間、heat = ペレットが熱い時間、coldPatience = 冷めたまま待てる時間)
 export const STAGES = [
   {
     id: 1, name: '平日のランチ', clock: ['11:00', '14:00'],
     open: 30, business: 170, closing: 40,                // 合計 4 分
-    interval: { open: 24, business: 20, peak: 15 },      // お客さん(1組)が来る間隔の平均(秒)
+    interval: { open: 26, business: 22, peak: 18 },      // お客さん(1組)が来る間隔の平均(秒)
     peak: [0.35, 0.7],                                   // 営業の中で、混む時間(割合)
-    patience: 60,                                        // 席が空くのを待てる時間(秒)
+    patience: 70,                                        // 席が空くのを待てる時間(秒)
     limits: { drop: 3, cold: 3, walkout: 8 },            // ゲームオーバーになる回数(帰宅は人数)
-    event: { every: 55, put: 0.5 },                      // 突発イベントの間隔の平均(秒)と、「置く」の割合(残りは「取る」)
+    event: { every: 60, put: 0.5 },                      // 突発イベントの間隔の平均(秒)と、「置く」の割合(残りは「取る」)
+    mass: 1.0, rcap: 30,
+    rest: { eat: [14, 22], heat: [14, 24], coldPatience: 45 },
   },
   {
-    id: 2, name: '週末のランチ', clock: ['11:00', '15:00'],
-    open: 30, business: 220, closing: 50,                // 合計 5 分
-    interval: { open: 23, business: 19, peak: 16 },
+    id: 2, name: '平日のディナー', clock: ['17:00', '21:00'],
+    open: 30, business: 190, closing: 40,                // 約 4.5 分
+    interval: { open: 25, business: 21, peak: 17.5 },
     peak: [0.3, 0.7],
-    patience: 60,
-    limits: { drop: 2, cold: 3, walkout: 7 },
-    event: { every: 38, put: 0.5 },
+    patience: 65,
+    limits: { drop: 3, cold: 3, walkout: 8 },
+    event: { every: 45, put: 0.5 },
+    mass: 1.05, rcap: 32,
+    rest: { eat: [14, 22], heat: [13, 22], coldPatience: 42 },
   },
   {
-    id: 3, name: '金曜のディナー', clock: ['17:00', '22:00'],
-    open: 30, business: 270, closing: 60,                // 合計 6 分
-    interval: { open: 22, business: 18, peak: 15 },
+    id: 3, name: '休日のランチ', clock: ['11:00', '15:00'],
+    open: 30, business: 220, closing: 50,                // 5 分
+    interval: { open: 27, business: 23, peak: 19 },
+    peak: [0.3, 0.7],
+    patience: 62,
+    limits: { drop: 2, cold: 3, walkout: 8 },
+    event: { every: 38, put: 0.5 },
+    mass: 1.1, rcap: 34,
+    rest: { eat: [15, 23], heat: [12, 21], coldPatience: 40 },
+  },
+  {
+    id: 4, name: '休日のディナー', clock: ['17:00', '22:00'],
+    open: 30, business: 250, closing: 50,                // 5.5 分
+    interval: { open: 27, business: 23, peak: 19.5 },
     peak: [0.25, 0.75],
     patience: 60,
-    limits: { drop: 2, cold: 2, walkout: 6 },
-    event: { every: 25, put: 0.45 },
+    limits: { drop: 2, cold: 2, walkout: 7 },
+    event: { every: 30, put: 0.45 },
+    mass: 1.15, rcap: 36,
+    rest: { eat: [15, 23], heat: [12, 20], coldPatience: 38 },
+  },
+  {
+    id: 5, name: 'イベントの日', clock: ['11:00', '21:00'],
+    open: 30, business: 280, closing: 50,                // 6 分
+    interval: { open: 27, business: 23, peak: 19 },
+    peak: [0.2, 0.8],
+    patience: 58,
+    limits: { drop: 2, cold: 2, walkout: 7 },
+    event: { every: 22, put: 0.45 },
+    mass: 1.2, rcap: 38,
+    rest: { eat: [15, 23], heat: [11, 19], coldPatience: 35 },
   },
 ];
 

@@ -1,6 +1,6 @@
 // 店内の 3D(床、壁、キッチン、洗い場、ボックス席、人)と、店の状態(Restaurant)に合わせた見た目の更新
 import * as THREE from './lib/three.module.js';
-import { ROOM, TABLES, FLOOR_Y, KITCHEN, WASH, COUNTER_Z, COUNTER_TOP, BOOTH, ZONES, SALAD } from './stage.js';
+import { ROOM, TABLES, FLOOR_Y, KITCHEN, WASH, COUNTER_Z, COUNTER_TOP, BOOTH, ZONES, SALAD, OUTSIDE, guestPath } from './stage.js';
 import { makeItemMesh, setPelletHot } from './props.js';
 import { SLOTS, CLEAN_MAX } from './restaurant.js';
 
@@ -48,6 +48,17 @@ function makePerson({ shirt, skin, hair, hat = null, apron = false, seated = fal
   return g;
 }
 
+// 折れ線の道に沿って d だけ進んだ点と、その向き。道の終わりを越えたら null
+const pathLen = (pts) => { let s = 0; for (let i = 1; i < pts.length; i++) s += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); return s; };
+function pointAt(pts, d) {
+  for (let i = 1; i < pts.length; i++) {
+    const [x0, z0] = pts[i - 1], [x1, z1] = pts[i], L = Math.hypot(x1 - x0, z1 - z0);
+    if (d <= L) { const k = L ? d / L : 0; return { x: x0 + (x1 - x0) * k, z: z0 + (z1 - z0) * k, dx: x1 - x0, dz: z1 - z0 }; }
+    d -= L;
+  }
+  return null;
+}
+
 export class RestaurantView {
   constructor(scene) {
     this.root = new THREE.Group(); scene.add(this.root);
@@ -80,9 +91,17 @@ export class RestaurantView {
     // 壁
     const wall = std(0xe9dcc0), base = std(0x8a6a4a);
     const H = 8, cy = FLOOR_Y + H / 2;
-    box(W + 0.8, H, 0.4, wall, 0, cy, ROOM.z0 - 0.2); box(W + 0.8, H, 0.4, wall, 0, cy, ROOM.z1 + 0.2);
+    box(W + 0.8, H, 0.4, wall, 0, cy, ROOM.z0 - 0.2);
+    // 手前の壁: 入口(ガラス戸)と、その右の大きな窓。外で並んでいるお客さんが見える
+    const zf = ROOM.z1 + 0.2, glass = new THREE.MeshStandardMaterial({ color: 0xcfe8f5, roughness: 0.1, transparent: true, opacity: 0.25, depthWrite: false });
+    box(ROOM.x1 + 0.4 - 15, H, 0.4, wall, (15 + ROOM.x1 + 0.4) / 2, cy, zf);             // 窓の右
+    box(-1.7 - (ROOM.x0 - 0.4), H, 0.4, wall, (ROOM.x0 - 0.4 - 1.7) / 2, cy, zf);        // 入口の左
+    box(16.7, H - 4.4, 0.4, wall, (-1.7 + 15) / 2, FLOOR_Y + 4.4 + (H - 4.4) / 2, zf);   // 入口と窓の上
+    box(13, 0.9, 0.4, wall, (2 + 15) / 2, FLOOR_Y + 0.45, zf);                           // 窓の下
+    box(0.3, 4.4, 0.4, wall, 1.85, FLOOR_Y + 2.2, zf);                                   // 入口と窓の間の柱
+    box(13, 3.5, 0.06, glass, (2 + 15) / 2, FLOOR_Y + 0.9 + 1.75, zf);                   // 窓ガラス
     box(0.4, H, D, wall, ROOM.x0 - 0.2, cy, 0); box(0.4, H, D, wall, ROOM.x1 + 0.2, cy, 0);
-    box(W, 0.5, 0.1, base, 0, FLOOR_Y + 0.25, ROOM.z0 + 0.05); box(W, 0.5, 0.1, base, 0, FLOOR_Y + 0.25, ROOM.z1 - 0.05);
+    box(W, 0.5, 0.1, base, 0, FLOOR_Y + 0.25, ROOM.z0 + 0.05); for (const sx of [-1, 1]) box(ROOM.x1 - 1.7, 0.5, 0.1, base, sx * (ROOM.x1 + 1.7) / 2, FLOOR_Y + 0.25, ROOM.z1 - 0.05); // 入口はあける
     box(0.1, 0.5, D, base, ROOM.x0 + 0.05, FLOOR_Y + 0.25, 0); box(0.1, 0.5, D, base, ROOM.x1 - 0.05, FLOOR_Y + 0.25, 0);
 
     // 奥の壁ぎわの、1本のカウンター(左がキッチン、右が洗い場)
@@ -103,8 +122,9 @@ export class RestaurantView {
     box(3.4, CH, 0.9, steel, WASH.lady.x + 1.5, FLOOR_Y + CH / 2, -13.2);
 
     // 手前の入口・レジ・待合の椅子・植木・窓
-    box(3.4, 4.6, 0.3, std(0x8a5a2b), 0, FLOOR_Y + 2.3, ROOM.z1 - 0.2);
-    box(2.8, 3.9, 0.32, std(0xbfe0f0, { roughness: 0.2 }), 0, FLOOR_Y + 2.1, ROOM.z1 - 0.2);
+    for (const sx of [-1, 1]) box(0.3, 4.4, 0.34, std(0x8a5a2b), sx * 1.55, FLOOR_Y + 2.2, ROOM.z1 + 0.2); // 入口の枠
+    box(3.4, 0.3, 0.34, std(0x8a5a2b), 0, FLOOR_Y + 4.25, ROOM.z1 + 0.2);
+    box(2.8, 4.1, 0.06, new THREE.MeshStandardMaterial({ color: 0xbfe0f0, roughness: 0.1, transparent: true, opacity: 0.3, depthWrite: false }), 0, FLOOR_Y + 2.05, ROOM.z1 + 0.2); // ガラス戸
     box(5, CH, 1.3, counterMat, 12.5, FLOOR_Y + CH / 2, 11.2); box(5.05, 0.06, 1.35, steel, 12.5, FLOOR_Y + CH + 0.03, 11.2);
     box(0.9, 0.5, 0.6, std(0x333a44), 13.5, COUNTER_TOP + 0.3, 11.2);
     box(4, 0.5, 1.0, std(0x6e2f22), -12, FLOOR_Y + 0.25, 12.8); box(4, 0.9, 0.2, std(0x6e2f22), -12, FLOOR_Y + 0.85, 13.4);
@@ -164,13 +184,17 @@ export class RestaurantView {
     });
     this.washer = makePerson({ shirt: 0xc86a8a, skin: SKINS[1], hair: 0x7a7a82, apron: true, bun: true, scarf: 0x6a5ab0 });
     this.washer.position.set(WASH.lady.x, FLOOR_Y, WASH.lady.z); this.washer.rotation.y = 0; root.add(this.washer);
-    // 入口で席を待っているお客さん: 待合の椅子(2人)と、入口の横に立って並ぶ人
+    // 店の外: 歩道。席が空くのを待つお客さんは、入口の右側に1列で並ぶ(入口のほうを向く)
+    const walk = new THREE.Mesh(new THREE.PlaneGeometry(ROOM.x1 - ROOM.x0 + 12, 7), std(0xa9a49a, { roughness: 1 }));
+    walk.rotation.x = -Math.PI / 2; walk.position.set(0, FLOOR_Y - 0.01, ROOM.z1 + 3.6); add(walk);
+    this.makeGuest = (i) => makePerson({ shirt: SHIRTS[(i * 3 + 1) % SHIRTS.length], skin: SKINS[i % SKINS.length], hair: HAIRS[(i * 2) % HAIRS.length], bun: i % 4 === 1 });
     this.lobby = [];
-    for (const x of [-12.9, -11.1]) { const w = makePerson({ shirt: SHIRTS[Math.floor(x * 3 + 40) % SHIRTS.length], skin: SKINS[Math.abs(Math.round(x)) % SKINS.length], hair: HAIRS[Math.abs(Math.round(x)) % HAIRS.length], seated: true }); w.position.set(x, FLOOR_Y + 0.5, 12.8); w.rotation.y = Math.PI; root.add(w); this.lobby.push(w); }
-    for (let i = 0; i < 12; i++) {
-      const w = makePerson({ shirt: SHIRTS[(i * 3 + 1) % SHIRTS.length], skin: SKINS[i % SKINS.length], hair: HAIRS[(i * 2) % HAIRS.length], bun: i % 4 === 1 });
-      w.position.set(2.6 + (i % 6) * 0.95, FLOOR_Y, 12.6 - Math.floor(i / 6) * 1.0); w.rotation.y = Math.PI; root.add(w); this.lobby.push(w);
+    for (let i = 0; i < 16; i++) {
+      const w = this.makeGuest(i);
+      w.position.set(1.6 + i * 0.85, FLOOR_Y, OUTSIDE.z + (i % 2) * 0.25); w.rotation.y = -Math.PI / 2; root.add(w); this.lobby.push(w);
     }
+    // 歩いているお客さん(入ってくる人・帰る人)。使い回す
+    this.walkers = []; this.walkPool = []; this.guestN = 0;
 
     // ボックス席: テーブルを2つの長椅子ではさむ。お客さんと、テーブルの上の皿
     const topMat = std(0xb98552), legMat = std(0x6f4a2a), benchMat = std(0x8a3b2a), backMat = std(0x6e2f22);
@@ -213,7 +237,33 @@ export class RestaurantView {
     }
   }
 
-  sync(rest, t) {
+  clearGuests() { for (const w of this.walkers) { w.m.visible = false; this.walkPool.push(w.m); } this.walkers = []; }
+  // お客さんの出来事(restaurant.js の log): 来店 = 外の列から席へ歩く、帰る = 席から外へ、待ちきれない = 列から去る
+  guests(evs, rest) {
+    const speed = 3.4;
+    for (const e of evs) {
+      let pts;
+      if (e.type === 'seat') pts = guestPath(e.table);
+      else if (e.type === 'leave') pts = guestPath(e.table).reverse().concat([[-6, OUTSIDE.z + 1.4], [-24, OUTSIDE.z + 1.4]]);
+      else if (e.type === 'walkout') pts = [[1.6, OUTSIDE.z], [4, OUTSIDE.z + 1.6], [26, OUTSIDE.z + 1.6]];
+      else continue;
+      for (let k = 0; k < e.n; k++) {
+        const m = this.walkPool.pop() || (() => { const g = this.makeGuest(this.guestN++); this.root.add(g); return g; })();
+        m.visible = true;
+        this.walkers.push({ m, pts, d: -k * 0.9, speed: e.type === 'seat' ? Math.max(speed, pathLen(pts) / Math.max(1, rest.T.enter - 0.6)) : speed, sad: e.type === 'walkout' });
+      }
+    }
+  }
+
+  sync(rest, t, dt = 0) {
+    for (const w of [...this.walkers]) {
+      w.d += w.speed * dt;
+      const p = pointAt(w.pts, Math.max(0, w.d));
+      if (!p) { w.m.visible = false; this.walkers.splice(this.walkers.indexOf(w), 1); this.walkPool.push(w.m); continue; }
+      w.m.visible = w.d >= 0;
+      w.m.position.set(p.x, FLOOR_Y + Math.abs(Math.sin(w.d * 3)) * 0.06, p.z); w.m.rotation.y = Math.atan2(p.dx, p.dz);
+      w.m.userData.armL.rotation.x = Math.sin(w.d * 3) * 0.4; w.m.userData.armR.rotation.x = -Math.sin(w.d * 3) * 0.4;
+    }
     rest.counter.forEach((o, i) => { const s = this.slots[i]; s.meal.visible = !!o && o.kind === 'meal'; s.cup.visible = !!o && o.kind === 'cupWater'; });
     rest.chefs.forEach((c, i) => {
       const p = this.chefs[i], cooking = c.order && c.left > 0;
@@ -237,7 +287,7 @@ export class RestaurantView {
     this.lobby.forEach((p, i) => { p.visible = i < waiting; });
     for (const tb of rest.tables) {
       const v = this.tables[tb.id];
-      const n = tb.phase === 'empty' ? 0 : tb.size;
+      const n = tb.phase === 'empty' || tb.arriveLeft > 0 ? 0 : tb.size; // 席まで歩いている間は、まだ座っていない
       v.people.forEach((p, i) => { p.visible = i < n; });
       v.eatMeal.visible = tb.phase === 'eat' && tb.eatKind === 'meal'; v.eatCup.visible = tb.phase === 'eat' && tb.eatKind === 'cupWater';
       if (v.eatMeal.visible) setPelletHot(v.eatMeal, !tb.cold);

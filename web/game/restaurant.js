@@ -10,6 +10,7 @@ export const T = {
   cookDrink: [2, 4],    // 飲み物を用意する時間
   eat: [10, 16],        // 食べている時間(冷めている間は進まない)
   heat: [14, 24],       // ペレットが熱いままの時間(これを過ぎると冷める)
+  enter: 5,            // (来店の流れ)入口から席まで歩く時間
   coldPatience: 30,     // 冷めたまま待てる時間。これを過ぎると、冷めた料理を食べさせたことになる
   swap: [3, 5],         // キッチンでペレットを交換する時間
   reorder: [3, 6],      // (来店の流れ)食べ終わってから、もう1品注文するまでの時間
@@ -36,6 +37,7 @@ export class Restaurant {
   constructor(tableIds, rng = Math.random, opts = {}) {
     this.rng = rng; this.t = 0; this.nextId = 1;
     this.flow = !!opts.flow;
+    this.T = { ...T, ...(opts.T || {}) }; // 時間の設定(ステージごとに変えられる)
     this.patience = opts.patience ?? PATIENCE;
     this.tables = tableIds.map((id) => ({
       id, phase: this.flow ? 'empty' : 'think', timer: rnd(rng, [2, 12]), dirty: { p: 0, c: 0, s: 0 }, order: null, eatKind: null,
@@ -124,7 +126,7 @@ export class Restaurant {
         const tb = this.freeTableFor(g.n);
         if (tb) {
           this.lobby.splice(this.lobby.indexOf(g), 1);
-          Object.assign(tb, { phase: 'salad', size: g.n, ordersLeft: this.rng() < SECOND_ORDER ? 2 : 1, cold: false, penalized: false, eatKind: null });
+          Object.assign(tb, { phase: 'salad', arriveLeft: this.T.enter, size: g.n, ordersLeft: this.rng() < SECOND_ORDER ? 2 : 1, cold: false, penalized: false, eatKind: null });
           this.log.push({ type: 'seat', table: tb.id, n: g.n });
         } else if (g.wait > this.patience) {
           this.lobby.splice(this.lobby.indexOf(g), 1);
@@ -133,6 +135,7 @@ export class Restaurant {
       }
     }
     for (const tb of this.tables) {
+      if (tb.arriveLeft > 0) { tb.arriveLeft -= dt; continue; } // 席まで歩いている
       if (tb.phase === 'think') {
         tb.timer -= dt;
         if (tb.timer <= 0) {
@@ -148,7 +151,7 @@ export class Restaurant {
         if (meal && !tb.cold) { tb.heatLeft -= dt; if (tb.heatLeft <= 0) { tb.cold = true; tb.coldWait = 0; } }
         if (meal && tb.cold) {
           tb.coldWait += dt;
-          if (tb.coldWait > T.coldPatience) { // 待ちきれず、冷めたまま食べ始める
+          if (tb.coldWait > this.T.coldPatience) { // 待ちきれず、冷めたまま食べ始める
             if (!tb.penalized) { tb.penalized = true; this.colds++; }
             tb.cold = false; tb.heatLeft = Infinity;
           }
@@ -158,19 +161,20 @@ export class Restaurant {
           tb.eatKind = null; tb.cold = false;
           if (this.flow) {
             tb.ordersLeft--;
-            if (tb.ordersLeft > 0) { tb.phase = 'think'; tb.timer = rnd(this.rng, T.reorder); } // もう1品
+            if (tb.ordersLeft > 0) { tb.phase = 'think'; tb.timer = rnd(this.rng, this.T.reorder); } // もう1品
             else { // 帰る。サラダ皿は、テーブルに残る
+              this.log.push({ type: 'leave', table: tb.id, n: tb.size });
               tb.dirty.s += tb.inuse; tb.inuse = 0; tb.phase = 'empty'; tb.size = 0;
-              this.visits++; this.log.push({ type: 'leave', table: tb.id });
+              this.visits++;
             }
           } else {
             tb.dirty.s += tb.inuse; tb.inuse = 0;
-            tb.phase = 'think'; tb.timer = rnd(this.rng, T.think);
+            tb.phase = 'think'; tb.timer = rnd(this.rng, this.T.think);
           }
         }
-      } else if (tb.phase === 'swap') {
+      } else if (tb.phase === 'swap' && !this.flow) { // (来店の流れでは、ウェイターが下げたら、交換を待ってもらえる)
         tb.coldWait += dt;
-        if (tb.coldWait > T.coldPatience && !tb.penalized) { tb.penalized = true; this.colds++; }
+        if (tb.coldWait > this.T.coldPatience && !tb.penalized) { tb.penalized = true; this.colds++; }
       }
     }
     for (const ch of this.chefs) {
@@ -179,7 +183,7 @@ export class Restaurant {
         if (i >= 0) {
           const o = this.queue.splice(i, 1)[0];
           if (o.kind === 'meal') { this.stock--; this.cookClean--; }
-          o.state = 'cooking'; ch.order = o; ch.left = rnd(this.rng, o.kind === 'meal' ? T.cookMeal : T.cookDrink);
+          o.state = 'cooking'; ch.order = o; ch.left = rnd(this.rng, o.kind === 'meal' ? this.T.cookMeal : this.T.cookDrink);
         }
       } else if (ch.left > 0) ch.left -= dt;
       if (ch.order && ch.left <= 0) { // カウンターが空いたら、出す
@@ -204,7 +208,7 @@ export class Restaurant {
       if (w.queue > 0 && w.clean < CLEAN_MAX) w.cur = 'p';
       else if (w.qK > 0 && w.cleanK < COOK_CLEAN_MAX) w.cur = 'k';
       else if (w.qS > 0 && w.cleanS < SALAD_CLEAN_MAX) w.cur = 's';
-      if (w.cur) w.left = T.wash[w.cur];
+      if (w.cur) w.left = this.T.wash[w.cur];
     }
     if (w.cur) {
       w.left -= dt;
@@ -223,10 +227,10 @@ export class Restaurant {
   putBack(o) { const i = this.counter.indexOf(null); if (i >= 0) { o.state = 'ready'; this.counter[i] = o; } }
   serve(tid) {
     const tb = this.byId(tid);
-    if (tb.phase === 'swap') { tb.phase = 'eat'; tb.cold = false; tb.heatLeft = rnd(this.rng, T.heat); return; } // 交換した鉄板を戻す
+    if (tb.phase === 'swap') { tb.phase = 'eat'; tb.cold = false; tb.heatLeft = rnd(this.rng, this.T.heat); return; } // 交換した鉄板を戻す
     if (!tb.order) return;
-    tb.eatKind = tb.order.kind; tb.order = null; tb.phase = 'eat'; tb.timer = rnd(this.rng, T.eat);
-    if (tb.eatKind === 'meal') { tb.cold = false; tb.heatLeft = rnd(this.rng, T.heat); tb.coldWait = 0; tb.penalized = false; }
+    tb.eatKind = tb.order.kind; tb.order = null; tb.phase = 'eat'; tb.timer = rnd(this.rng, this.T.eat);
+    if (tb.eatKind === 'meal') { tb.cold = false; tb.heatLeft = rnd(this.rng, this.T.heat); tb.coldWait = 0; tb.penalized = false; }
   }
   takeDirty(tid, p, c, s = 0) {
     const tb = this.byId(tid);
@@ -237,7 +241,7 @@ export class Restaurant {
     if (tb.phase === 'eat' && tb.cold) { tb.phase = 'swap'; return true; }
     return false;
   }
-  dropCold(tid) { this.swaps.push({ table: tid, left: rnd(this.rng, T.swap) }); } // キッチンで受け取る
+  dropCold(tid) { this.swaps.push({ table: tid, left: rnd(this.rng, this.T.swap) }); } // キッチンで受け取る
   dropDirty(p) { this.wash.queue += p; }  // コップは洗い場で片づける(キッチンには戻さない)
   dropDirtyS(n) { this.wash.qS += n; }
   dropCook(n) { this.wash.qK += n; }

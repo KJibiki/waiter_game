@@ -77,31 +77,69 @@ const markerGeo = (kind) => (markerGeos[kind] ||= new THREE.CircleGeometry(marke
 // ---------- ゲームの状態 ----------
 const state = {
   phase: 'ready', // ready, play, falling, over
-  t: 0, served: 0, bussed: 0, items: [], judge: new Judge(),
+  t: 0, served: 0, bussed: 0, items: [], judge: new Judge(), rStat: { n: 0, sum: 0, max: 0, over13: 0, over20: 0 },
   P: { x: 0, z: 0 }, overAt: 0, gameId: 0,
 };
 const MARKER_SEC = 1.2, FALL_SEC = 0.8, LEAVE_SEC = 1.0;
 const FALL_HEIGHT = 1.6;
 
-function randomPos(kind) {
+// 置く場所: 停止点ごとに「寄せる向き」(run.biasA)を決め、その向きの、端に近いところに置く。
+// 物が同じ側にたまるので、お盆を大きく傾けて支える必要がある。空きがなければ、向きを広げ、最後はどこでも
+// ただし、載せ終わったときの荷重の傾きが、ステージの上限(rcap)を超える場所は避ける(支えきれなくなるため)。
+function randomPos(kind, mass) {
   const rmax = 0.93 - markerR(kind); // お盆からはみ出さない範囲で、端まで使う
-  for (let k = 0; k < 200; k++) {
-    const a = Math.random() * Math.PI * 2, r = 0.25 + Math.random() * (rmax - 0.25);
-    const x = r * Math.cos(a), z = r * Math.sin(a);
-    if (state.items.every((o) => Math.hypot(o.x - x, o.z - z) > markerR(o.kind) + markerR(kind) + 0.06)) return { x, z };
+  const free = (x, z) => state.items.every((o) => o.onto || Math.hypot(o.x - x, o.z - z) > markerR(o.kind) + markerR(kind) + 0.06);
+  // いま載っている物と、これから載る物(しるし・落下中)を、全部の重さで数えた傾き
+  const now = loadAngle(state.items.filter((o) => o.state !== 'leaving' && o.state !== 'gone').map((o) => ({ w: o.onto ? o.mass : o.mass, x: o.x, z: o.z })));
+  const cap = biz.s.rcap ?? 32;
+  const ok = (x, z) => Math.hypot(now.x + X0 * mass * x, now.z + X0 * mass * z) <= cap;
+  for (const [base, spread, rmin] of [[run.biasA, 0.8, 0.6], [run.biasA, 1.5, 0.5], [Math.atan2(-now.z, -now.x), 1.2, 0.3], [0, Math.PI, 0.2]]) {
+    for (let k = 0; k < 120; k++) {
+      const a = base + (Math.random() * 2 - 1) * spread;
+      const r = rmax - Math.random() ** 2 * (rmax - rmin); // 端に寄せる
+      const x = r * Math.cos(a), z = r * Math.sin(a);
+      if (free(x, z) && ok(x, z)) return { x, z };
+    }
   }
-  return null;
+  let best = null, bestR = Infinity; // どうしても上限に収まらないときは、空いているところのうち、傾きがいちばん小さくなる場所
+  for (let k = 0; k < 300; k++) {
+    const a = Math.random() * Math.PI * 2, r = 0.2 + Math.random() * (rmax - 0.2), x = r * Math.cos(a), z = r * Math.sin(a);
+    if (!free(x, z)) continue;
+    const m = Math.hypot(now.x + X0 * mass * x, now.z + X0 * mass * z);
+    if (m < bestR) { bestR = m; best = { x, z }; }
+  }
+  return best;
+}
+const massK = () => biz.s.mass ?? 1; // ステージの重さの倍率
+// 汚れた鉄板・サラダ皿は、お盆にある同じ物の山に重ねていく(重さが1か所にたまる)
+const STACK_LIMIT = { plates: 6, salad: 10 };
+const stackH = (it) => (it.kind === 'plates' ? 0.06 : it.kind === 'salad' ? 0.03 : 0) * it.n;
+function stackTarget(spec) {
+  if (!spec.dirty || !STACK_LIMIT[spec.kind]) return null;
+  return state.items.find((o) => !o.onto && o.kind === spec.kind && o.dirty && ['marker', 'falling', 'landed'].includes(o.state)
+    && o.n + (o.pend || 0) + spec.n <= STACK_LIMIT[spec.kind]) || null;
 }
 // opt.markSec: しるしを出しておく時間(突発イベントは短い)、opt.color: しるしの色
 function spawnItem(spec, opt = {}) {
   const item = { ...spec };
-  const pos = randomPos(item.kind); if (!pos) return false;
-  Object.assign(item, pos, { state: 'marker', t0: state.t, mass: itemMass(item), w: 0, markSec: opt.markSec ?? MARKER_SEC });
+  const onto = stackTarget(item);
+  const pos = onto ? { x: onto.x, z: onto.z } : randomPos(item.kind, itemMass(item) * massK()); if (!pos) return false;
+  if (onto) { item.onto = onto; onto.pend = (onto.pend || 0) + item.n; }
+  Object.assign(item, pos, { state: 'marker', t0: state.t, mass: itemMass(item) * massK(), w: 0, w0: 0, markSec: opt.markSec ?? MARKER_SEC });
   item.mesh = makeMesh(item); item.mesh.visible = false; tray.add(item.mesh);
-  item.mark = new THREE.Mesh(markerGeo(item.kind), new THREE.MeshBasicMaterial({ color: opt.color ?? 0xe0301e, transparent: true }));
-  item.mark.rotation.x = -Math.PI / 2; item.mark.position.set(pos.x, TRAY_TOP + 0.005, pos.z); tray.add(item.mark);
+  item.mark = new THREE.Mesh(onto ? new THREE.RingGeometry(markerR(item.kind) * 0.75, markerR(item.kind) * 1.05, 32) : markerGeo(item.kind),
+    new THREE.MeshBasicMaterial({ color: opt.color ?? 0xe0301e, transparent: true }));
+  item.mark.rotation.x = -Math.PI / 2; item.mark.position.set(pos.x, TRAY_TOP + 0.005 + (onto ? stackH(onto) + 0.01 : 0), pos.z); tray.add(item.mark);
   state.items.push(item);
   return true;
+}
+// 重ねる物が落ちきった: 山の枚数と重さを増やす(重さは WEIGHT_RAMP かけて加わる)
+function mergeInto(it) {
+  const o = it.onto;
+  it.state = 'gone'; it.mesh.parent && it.mesh.parent.remove(it.mesh);
+  o.pend = Math.max(0, (o.pend || 0) - it.n);
+  o.n += it.n; o.mass = itemMass(o) * massK(); o.w0 = o.w; o.addT = state.t;
+  const m = makeMesh(o); m.position.copy(o.mesh.position); tray.remove(o.mesh); o.mesh = m; tray.add(m);
 }
 
 // ---------- ステージの進行 ----------
@@ -117,7 +155,7 @@ const CLEAN_TAKE = 10;   // 洗い場から持っていく鉄板の枚数の上�
 const COOK_TAKE = 6;     // 調理器具を1回に運ぶ数の上限
 const COOK_STACK = 3;    // 調理器具は、入れ子にして3つまで重ねられる
 const MAX_STACK = 5;     // 鉄板・サラダ皿を重ねる枚数の上限
-const ITEM_GAP = 0.6;    // 物が1つずつ載る間隔(秒)
+const ITEM_GAP = 0.45;   // 物が1つずつ載る間隔(秒)
 const AUTO_SEC = 1.0;    // テスト用の自動決定(window.__autoChoose)で、決まるまでの時間(秒)
 const AUTO_ROUTE_SEC = 0.3; // 行き先を自動で決めるとき、決まるまでの時間(秒)
 // 行き先の選び方: false = 自動(既定。時間は止めない)/ true = 自分で選ぶ(K / H / J、選ぶ間は時間が止まる)
@@ -127,9 +165,9 @@ const walker = new Walker(NODES.K, yawOf(...START.face));
 // 営業(ステージ): 開店 → 営業 → 閉店。お客さんは入口から来て、片づいた席に座り、食べ終わったら帰る
 let stageIdx = 0;
 let biz = new Business(STAGES[stageIdx]);
-const newRestaurant = () => new Restaurant(TABLES.map((t) => t.id), Math.random, { flow: true, patience: STAGES[stageIdx].patience });
+const newRestaurant = () => new Restaurant(TABLES.map((t) => t.id), Math.random, { flow: true, patience: STAGES[stageIdx].patience, T: STAGES[stageIdx].rest });
 const rest = newRestaurant();
-const newRun = () => ({ mode: 'turn', at: 'K', to: null, dest: null, legs: [], tasks: [], workT: 0, settleT: 0, step: 'drop', chooseT: 0, pref: null, loading: false, loadWait: 0, msg: '', msgT: 0 });
+const newRun = () => ({ biasA: 0, mode: 'turn', at: 'K', to: null, dest: null, legs: [], tasks: [], workT: 0, settleT: 0, step: 'drop', chooseT: 0, pref: null, loading: false, loadWait: 0, msg: '', msgT: 0 });
 const run = newRun();
 
 function runReset() {
@@ -137,8 +175,9 @@ function runReset() {
   Object.assign(run, newRun());
   biz = new Business(STAGES[stageIdx]);
   Object.assign(rest, newRestaurant()); // 開店のとき、店は空っぽ(お客さんは、これから来る)
+  view.clearGuests();
 }
-const trayItems = () => state.items.filter((i) => i.state !== 'leaving');
+const trayItems = () => state.items.filter((i) => i.state !== 'leaving' && !i.onto);
 const trayCount = () => trayItems().length;
 const landed = () => state.items.filter((i) => i.state === 'landed');
 function leave(it, after) { if (it.state !== 'landed') return; it.state = 'leaving'; it.leaveT = state.t; playServe(); if (after) after(it); }
@@ -156,6 +195,7 @@ const toW = (i) => !!i.dirty;
 const toK = (i) => !!i.cold || (i.clean && (i.kind === 'plates' || i.kind === 'cook'));
 
 function beginWork(name) {
+  run.biasA = Math.random() * Math.PI * 2; // この場所で置く物を寄せる向き
   Object.assign(run, { at: name, mode: 'work', step: 'drop', workT: 0, settleT: 0, tasks: [], loading: false, loadWait: 0 });
   const L = landed();
   const dropAll = (list, fn) => list.forEach((it, k) => run.tasks.push({ at: 0.3 + k * 0.35, fn: () => leave(it, fn) }));
@@ -211,7 +251,7 @@ function feasible(d) {
 function autoPick() {
   const here = placeOf(run.at), L = trayItems(), w = rest.wash;
   const n = (f) => L.filter(f).length;
-  const sc = { K: 3 * n(toK), H: 3 * n(toH) + rest.dirtyTables().length + 1.5 * rest.coldTables().length, W: 3 * n(toW) };
+  const sc = { K: 3 * n(toK), H: 3 * n(toH) + rest.dirtyTables().length + 4 * rest.coldTables().length, W: 3 * n(toW) }; // 冷めた鉄板は、早めに下げに行く
   sc.K += 0.7 * rest.readyCount();
   if (rest.lobby.length) sc.H += 2.5 * blockedTables().length; // 入口で待っているお客さんがいる: 席を片づけに行く
   sc.W += 0.3 * (w.clean + 1.5 * w.cleanK + 0.5 * w.cleanS) + 0.5 * rest.cookDirty;
@@ -238,6 +278,7 @@ function pickDest(d) { // k / h / j キー、またはボタン
 
 // ---- 積み込み ----
 function startLoad(dest) {
+  run.biasA = Math.random() * Math.PI * 2;
   run.dest = dest; run.step = 'load'; run.loadWait = 0; run.settleT = 0;
   run.loading = run.at === 'K';
   if (run.at === 'W') loadW();
@@ -263,7 +304,9 @@ function loadW() {
   for (let left = COOK_TAKE; left > 0 && slots > 0 && rest.wash.cleanK > 0;) { const m = rest.takeCleanK(Math.min(COOK_STACK, left)); left -= m; slots--; scheduleSpawn({ kind: 'cook', n: m, clean: true }, () => { rest.wash.cleanK += m; }, k++); }
   stacks(() => rest.wash.clean, (m) => rest.takeClean(m), { kind: 'plates', clean: true }, (m) => { rest.wash.clean += m; }, CLEAN_TAKE);
 }
-const settled = () => state.items.every((i) => i.state === 'landed' && state.t - i.landT >= WEIGHT_RAMP);
+// 載せ終わった(全部が落ちきって、少し経った)。重さは、歩き出してからも WEIGHT_RAMP かけて加わり続ける
+const SETTLE_SEC = 0.6;
+const settled = () => state.items.every((i) => i.state === 'landed' && state.t - i.addT >= SETTLE_SEC);
 
 function goTo(stop) { run.to = stop; run.mode = 'walk'; walker.go(routeBetween(run.at, stop)); }
 function depart() {
@@ -385,6 +428,7 @@ setManualRoute(settings.manualRoute);
 
 function reset() {
   clearTray();
+  state.rStat = { n: 0, sum: 0, max: 0, over13: 0, over20: 0 };
   state.gameId++; state.t = 0; state.served = 0; state.bussed = 0; state.judge = new Judge(); state.graceT = 0; state.phase = 'play'; runReset(); rig.position.set(NODES.K[0], 0, NODES.K[1]); rig.rotation.y = walker.ry;
   setP(0, 0);
   alertMsg(`${STAGES[stageIdx].name}: 開店しました! いらっしゃいませ`, 'info'); playServe();
@@ -493,12 +537,17 @@ function updateItems(dt) {
     }
     if (it.state === 'falling') {
       const k = Math.min(1, (state.t - it.t1) / FALL_SEC);
-      it.mesh.position.set(it.x, TRAY_TOP + (1 - k * k) * FALL_HEIGHT, it.z);
-      if (k >= 1) { it.state = 'landed'; it.landT = state.t; it.mark.visible = false; playPlace(); }
+      const base = it.onto ? stackH(it.onto) : 0;
+      it.mesh.position.set(it.x, TRAY_TOP + base + (1 - k * k) * FALL_HEIGHT, it.z);
+      if (k >= 1) {
+        it.mark.visible = false; playPlace();
+        if (it.onto && it.onto.state === 'landed') { mergeInto(it); continue; }
+        it.onto = null; it.state = 'landed'; it.landT = state.t; it.addT = state.t; it.w0 = 0;
+      }
     }
     if (it.state === 'landed') {
       it.mesh.position.set(it.x, TRAY_TOP, it.z);
-      it.w = it.mass * ease((state.t - it.landT) / WEIGHT_RAMP);
+      it.w = it.w0 + (it.mass - it.w0) * ease((state.t - it.addT) / WEIGHT_RAMP);
     }
     if (it.state === 'leaving') {
       const k = (state.t - it.leaveT) / LEAVE_SEC;
@@ -634,7 +683,26 @@ function updateFalling(dt) {
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000) * (window.__timeScale || 1); last = now;
+  const { R, G } = step(dt);
+  rig.position.set(walker.x, 0, walker.z); rig.rotation.y = walker.ry;
+  view.sync(rest, state.t, dt);
 
+  // お盆の傾き(右が下がる = 左右の傾きが正、手前が下がる = 前後の傾きが正)
+  const vx = Math.max(-70, Math.min(70, G.x)), vz = Math.max(-70, Math.min(70, G.z));
+  if (state.phase !== 'falling' && state.phase !== 'over') tray.rotation.set(vz * DEG, 0, -vx * DEG);
+
+  // 落下中の物
+  if (state.phase === 'falling' || state.phase === 'over') updateFalling(dt);
+
+  renderer.render(scene, camera);
+  drawHud(R, G);
+  drawTray(now);
+  last = now;
+  requestAnimationFrame(frame);
+}
+
+// ゲームの1歩(画面の描画は含まない)。テスト用の __sim からも呼ぶ
+function step(dt) {
   // キーボード
   const sp = 40 * dt;
   if (state.phase === 'play' && !paused) {
@@ -661,7 +729,8 @@ function frame(now) {
       }
       rest.update(dt); updateRun(dt); updateItems(dt);
       const ev = biz.dueEvent(); if (ev && tryEvent(ev)) biz.fired();
-      for (const e of rest.log.splice(0)) if (e.type === 'walkout') alertMsg(`席が空かず、${e.n} 人のお客さんが帰ってしまいました(帰宅 ${rest.walkouts}/${biz.s.limits.walkout} 人)`, 'bad');
+      const evs = rest.log.splice(0); view.guests(evs, rest);
+      for (const e of evs) if (e.type === 'walkout') alertMsg(`席が空かず、${e.n} 人のお客さんが帰ってしまいました(帰宅 ${rest.walkouts}/${biz.s.limits.walkout} 人)`, 'bad');
     }
   }
   R = loadAngle(state.items.filter((i) => i.state === 'landed' || i.state === 'leaving'));
@@ -676,24 +745,25 @@ function frame(now) {
     if (over) startFalling(G);
     else if (why === 'cold' || why === 'walkout') endGame(why);
     else if (biz.phase === 'closed') endClear();
+    if (!frozen) { // 難しさの目安: 荷重による傾き |R| の記録
+      const m = mag(R), st = state.rStat;
+      st.n++; st.sum += m; if (m > st.max) st.max = m; if (m >= DANGER_MIN) st.over13 += dt; if (m >= DEAD) st.over20 += dt;
+    }
   }
-
-  rig.position.set(walker.x, 0, walker.z); rig.rotation.y = walker.ry;
-  view.sync(rest, state.t);
-
-  // お盆の傾き(右が下がる = 左右の傾きが正、手前が下がる = 前後の傾きが正)
-  const vx = Math.max(-70, Math.min(70, G.x)), vz = Math.max(-70, Math.min(70, G.z));
-  if (state.phase !== 'falling' && state.phase !== 'over') tray.rotation.set(vz * DEG, 0, -vx * DEG);
-
-  // 落下中の物
-  if (state.phase === 'falling' || state.phase === 'over') updateFalling(dt);
-
-  renderer.render(scene, camera);
-  drawHud(R, G);
-  drawTray(now);
-  last = now;
-  requestAnimationFrame(frame);
+  return { R, G };
 }
+
+// テスト用: 画面を描かずに、ゲームを sec 秒ぶん進める(自動プレイの調整用)。
+// 例: __game.startStage(0); window.__autoBalance = true; __sim(400)
+window.__sim = (sec, dt = 1 / 30) => {
+  const n = Math.round(sec / dt);
+  for (let i = 0; i < n && state.phase === 'play'; i++) step(dt);
+  view.sync(rest, state.t, dt);
+  const st = state.rStat;
+  return { t: +biz.t.toFixed(1), phase: state.phase, biz: biz.phase, served: state.served, bussed: state.bussed, arrived: biz.arrived, visits: rest.visits,
+    walkouts: rest.walkouts, colds: rest.colds, drops: biz.drops, avgR: +(st.sum / Math.max(1, st.n)).toFixed(1), maxR: +st.max.toFixed(1), over13s: +st.over13.toFixed(1), over20s: +st.over20.toFixed(1),
+    result: state.phase === 'over' ? $('result-title').textContent : '' };
+};
 
 // ---------- 画面の表示(2D) ----------
 function drawHud(R, G) {
@@ -763,7 +833,7 @@ function drawTrayMap() {
       mp.fillStyle = '#1f4a1a'; mp.font = 'bold 24px sans-serif'; mp.textAlign = 'center'; mp.fillText(`×${it.n}`, x, y + 8); mp.textAlign = 'start';
     } else if (it.kind === 'cook') {
       mp.fillStyle = it.dirty ? '#8a8580' : '#b8bec4'; mp.strokeStyle = '#444'; mp.lineWidth = 4; mp.beginPath(); mp.arc(x, y, 32, 0, Math.PI * 2); mp.fill(); mp.stroke();
-      mp.fillStyle = '#333'; mp.fillRect(x - 46, y - 5, 14, 10); mp.fillRect(x + 32, y - 5, 14, 10);
+      mp.fillStyle = '#5a3a1e'; mp.fillRect(x + 30, y - 5, 34, 10); // フライパンの持ち手
       mp.fillStyle = '#fff'; mp.font = 'bold 24px sans-serif'; mp.textAlign = 'center'; mp.fillText(`×${it.n || 1}`, x, y + 8); mp.textAlign = 'start';
     } else {
       mp.fillStyle = it.kind === 'cupWater' ? '#3b8fd6' : '#fff'; mp.strokeStyle = '#555'; mp.lineWidth = 3;
@@ -782,12 +852,19 @@ function drawRestaurantMap() {
   const zr = (c, z) => { g.fillStyle = c; g.fillRect(X(z.x0), Z(z.z0), (z.x1 - z.x0) * sc, (z.z1 - z.z0) * sc); };
   zr('#f0d36a99', ZONES.kitchen); zr('#7fc0e499', ZONES.wash); zr('#c9835a55', ZONES.hall);
   g.fillStyle = '#7a5a3a'; g.fillRect(X(-13), Z(-8), 9 * sc, 1.2 * sc); g.fillRect(X(-2), Z(-8), 9 * sc, 1.2 * sc); // カウンター
-  g.fillStyle = '#5b8a4a'; g.fillRect(X(SALAD.x - SALAD.w / 2), Z(SALAD.z - SALAD.d / 2), SALAD.w * sc, SALAD.d * sc); // サラダバー
+  g.fillStyle = '#a8d49a'; g.strokeStyle = '#3f7d36'; g.lineWidth = 1.5; // サラダバー(明るい緑に、濃い字)
+  g.fillRect(X(SALAD.x - SALAD.w / 2), Z(SALAD.z - SALAD.d / 2), SALAD.w * sc, SALAD.d * sc); g.strokeRect(X(SALAD.x - SALAD.w / 2), Z(SALAD.z - SALAD.d / 2), SALAD.w * sc, SALAD.d * sc);
   g.fillStyle = '#b8412e'; g.fillRect(X(-1.7), Z(13.4), 3.4 * sc, 0.6 * sc); // 入口
-  if (rest.lobby.length) { g.fillStyle = '#b8412e'; g.font = `bold ${1.4 * sc}px sans-serif`; g.textAlign = 'center'; g.fillText(`待ち ${rest.lobby.length}組`, X(5), Z(12.6)); }
+  // 店の外(入口の右)で待っている人: 地図の下の端に点で並べる
+  const waitN = rest.lobbyPeople();
+  for (let i = 0; i < Math.min(waitN, 16); i++) { g.fillStyle = '#b8412e'; g.beginPath(); g.arc(X(2.4 + i * 1.0), Z(13.7), 0.4 * sc, 0, Math.PI * 2); g.fill(); }
+  if (rest.lobby.length) { g.fillStyle = '#b8412e'; g.font = `bold ${1.4 * sc}px sans-serif`; g.textAlign = 'left'; g.fillText(`外で待ち ${rest.lobby.length}組`, X(2.2), Z(12.6)); }
+  // 歩いているお客さん(入ってくる人・帰る人)
+  g.fillStyle = '#7a4fb0';
+  for (const w of view.walkers) if (w.m.visible && w.m.position.z < ROOM.z1) { g.beginPath(); g.arc(X(w.m.position.x), Z(w.m.position.z), 0.4 * sc, 0, Math.PI * 2); g.fill(); }
   g.fillStyle = '#555'; g.font = `bold ${1.9 * sc}px sans-serif`; g.textAlign = 'center';
   g.fillText('キッチン', X(-11), Z(-11)); g.fillText('洗い場', X(3), Z(-11));
-  g.fillStyle = '#fff'; g.font = `bold ${1.3 * sc}px sans-serif`; g.fillText(`サラダ ${rest.bar}`, X(SALAD.x), Z(SALAD.z) + 0.45 * sc);
+  g.textAlign = 'center'; g.fillStyle = '#1f4a1a'; g.font = `bold ${1.3 * sc}px sans-serif`; g.fillText(`サラダ ${rest.bar}`, X(SALAD.x), Z(SALAD.z) + 0.45 * sc);
   const carriedTables = new Set(state.items.filter((i) => i.table && !i.cold).map((i) => i.table));
   const target = run.mode === 'walk' ? run.to : null;
   for (const t of TABLES) {

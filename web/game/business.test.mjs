@@ -25,7 +25,7 @@ const ids = [1, 2, 3, 4, 5, 6];
   const at = [];
   const rest = { arrive(n) { assert.ok(n >= 1 && n <= 4); at.push(b.t); } };
   while (b.phase !== 'closed') b.update(0.05, rest);
-  assert.ok(at.length > 10, `来店が少ない: ${at.length}`);
+  assert.ok(at.length >= 8, `来店が少ない: ${at.length}`);
   assert.ok(at.every((t) => t < st.open + st.business + 0.06), '閉店のあとに来た');
   assert.ok(b.intervalAt(st.open + st.business * 0.5) < b.intervalAt(st.open + 1));
 }
@@ -43,8 +43,10 @@ const ids = [1, 2, 3, 4, 5, 6];
 }
 
 // ---- 来店の流れ: 片づいた席にだけ座る。片づけないと、待ちきれずに帰る ----
+// 混んだ日(片づけの差がはっきり出る)
+const BUSY = { ...STAGES[1], interval: { open: 20, business: 16, peak: 13 } };
 function day({ bus }) {
-  const r = new Restaurant(ids, rng, { flow: true, patience: 45 }), b = new Business(STAGES[1], rng);
+  const r = new Restaurant(ids, rng, { flow: true, patience: 45 }), b = new Business(BUSY, rng);
   let served = 0;
   for (let k = 0; b.phase !== 'closed'; k++) {
     b.update(1 / 30, r); r.update(1 / 30);
@@ -68,7 +70,7 @@ assert.ok(bad.visits <= 6, '片づけないと、席は1回しか使えないは
 
 // ---- 作り直し: 運ぶ途中でなくなった注文は、もう一度作る ----
 {
-  const r = new Restaurant([1], rng, { flow: true });
+  const r = new Restaurant([1], rng, { flow: true, T: { enter: 0 } });
   r.arrive(2); r.update(0.1); const tb = r.byId(1);
   assert.equal(tb.phase, 'wait'); // サラダを取って、注文した
   while (!r.readyCount()) r.update(0.1);
