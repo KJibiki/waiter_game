@@ -2,9 +2,9 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<link rel="icon" href="data:,">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ジュウジュウ・トレイ</title>
+<title>GURA² ステーキ</title>
 <style>
   :root {
     --ink:#2b2118; --sub:#6a5a45; --paper:#f6f0e2; --card:#fffaf0; --line:#d9cfb8;
@@ -41,7 +41,8 @@
   #screen-title { flex-direction:column; gap:0; }
   .logo { text-align:center; color:#fff; text-shadow:0 3px 0 #8f3510, 0 8px 24px #0006; margin-bottom:34px; }
   .logo .tray { font-size:64px; display:block; line-height:1; margin-bottom:6px; filter:drop-shadow(0 6px 10px #0005); }
-  .logo h1 { font-size:58px; margin:0; letter-spacing:.06em; }
+  .logo h1 { margin:0; line-height:0; }
+  .logo h1 img { width:min(620px, 82vw); height:auto; }
   .logo p { font-size:18px; margin:8px 0 0; font-weight:700; letter-spacing:.2em; color:#ffe2c8; }
   .menu { display:flex; flex-direction:column; gap:14px; width:280px; }
   .menu .btn { font-size:20px; padding:15px; }
@@ -180,11 +181,13 @@
   .sign .cord { position:absolute; top:8px; width:3px; height:150px; background:#5a3f28; transform-origin:top center; }
   .sign .cord.l { left:50%; transform:rotate(38deg); }
   .sign .cord.r { left:50%; transform:rotate(-38deg); }
-  .sign .board { position:relative; height:150px; transform-style:preserve-3d; transition:transform .7s cubic-bezier(.4,1.5,.5,1); }
+  .sign .board { position:relative; height:170px; transform-style:preserve-3d; transition:transform .7s cubic-bezier(.4,1.5,.5,1); }
   .signwrap.flip .board { transform:rotateY(180deg); }
   .sign .face { position:absolute; inset:0; backface-visibility:hidden; -webkit-backface-visibility:hidden; border-radius:16px; display:flex; flex-direction:column; align-items:center; justify-content:center;
     background:repeating-linear-gradient(90deg, #a8743a 0 34px, #9c6a33 34px 36px), #a8743a; border:7px solid #5a3f28; box-shadow:inset 0 0 0 3px #c99a5c, 0 18px 40px #0007; }
   .sign .face.back { transform:rotateY(180deg); }
+  .sign .face i.brand { font-style:normal; font-size:17px; font-weight:900; letter-spacing:.18em; color:#ffd9a0; margin-bottom:4px; font-family:"Arial Black",sans-serif; text-shadow:0 2px 0 #4a1a08; }
+  .sign .face i.brand sup { font-size:.7em; color:#ff8a5c; }
   .sign .face b { font-size:64px; font-weight:900; letter-spacing:.12em; line-height:1; font-family:"Hiragino Sans","Arial Black",sans-serif; }
   .sign .face span { margin-top:8px; font-size:20px; font-weight:900; color:#fff6e0; text-shadow:0 2px 0 #0005; }
   .sign .face.open b { color:#fff; text-shadow:0 4px 0 #2f7a3c, 0 0 20px #8fe39c; }
@@ -342,7 +345,7 @@
 
   <!-- タイトル -->
   <div id="screen-title" class="screen">
-    <div class="logo"><span class="tray">🥩</span><h1>ジュウジュウ・トレイ</h1><p>お盆を水平に、お店を回せ!</p></div>
+    <div class="logo"><h1><img src="logo.svg" alt="GURA² ステーキ"></h1><p>お盆を水平に、お店を回せ!</p></div>
     <div class="menu">
       <button id="btn-start" class="btn">ゲームスタート</button>
       <button id="btn-options" class="btn sub">オプション</button>

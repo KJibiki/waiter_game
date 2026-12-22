@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 430" role="img" aria-label="GURA² ステーキ(ぐらぐらステーキ)">
+  <!-- GURA² ステーキ のロゴ。お盆に載った文字が、ぐらぐら揺れる。鉄板から湯気 -->
+  <defs>
+    <linearGradient id="fire" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe9a3"/>
+      <stop offset="0.45" stop-color="#ffa53a"/>
+      <stop offset="1" stop-color="#e0451b"/>
+    </linearGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c98a4b"/>
+      <stop offset="1" stop-color="#8a5a2b"/>
+    </linearGradient>
+    <radialGradient id="pellet" cx="0.4" cy="0.35" r="0.7">
+      <stop offset="0" stop-color="#fff1a0"/>
+      <stop offset="0.5" stop-color="#ff7a1a"/>
+      <stop offset="1" stop-color="#b8300c"/>
+    </radialGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="6" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+  <style>
+    .letter { font-family: "Arial Black", "Hiragino Sans", "Helvetica Neue", sans-serif; font-weight: 900; font-size: 196px;
+      fill: url(#fire); stroke: #4a1a08; stroke-width: 14px; stroke-linejoin: round; paint-order: stroke fill; }
+    .sq { font-family: "Arial Black", "Hiragino Sans", sans-serif; font-weight: 900; font-size: 112px; fill: #d8331f; stroke: #fff4dc; stroke-width: 12px; stroke-linejoin: round; paint-order: stroke fill; }
+    .ruby { font-family: "Hiragino Maru Gothic ProN", "Hiragino Sans", sans-serif; font-weight: 800; font-size: 30px; fill: #fff4dc; letter-spacing: 22px; }
+    .banner { font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif; font-weight: 900; font-size: 50px; fill: #fff1d6; letter-spacing: 16px; }
+    .steam { fill: none; stroke: #fff; stroke-width: 7px; stroke-linecap: round; opacity: 0; }
+    /* ぐらぐら: 文字が1つずつ、足元を支点に揺れる */
+    .g { transform-box: fill-box; transform-origin: 50% 100%; animation: gura 1.6s ease-in-out infinite; }
+    .g2 { animation-delay: -0.4s; } .g3 { animation-delay: -0.8s; } .g4 { animation-delay: -1.2s; } .g5 { animation-delay: -0.6s; }
+    .tray { transform-box: fill-box; transform-origin: 50% 50%; animation: tray 3.2s ease-in-out infinite; }
+    .steam { animation: steam 2.4s ease-out infinite; }
+    .s2 { animation-delay: 0.8s; } .s3 { animation-delay: 1.6s; }
+    @keyframes gura { 0%, 100% { transform: rotate(-3.5deg); } 50% { transform: rotate(3.5deg); } }
+    @keyframes tray { 0%, 100% { transform: rotate(-1.2deg); } 50% { transform: rotate(1.2deg); } }
+    @keyframes steam { 0% { opacity: 0; transform: translateY(14px); } 30% { opacity: 0.75; } 100% { opacity: 0; transform: translateY(-26px); } }
+  </style>
+
+  <!-- 湯気 -->
+  <path class="steam" d="M300 96 q-14 -16 0 -32 q14 -16 0 -32"/>
+  <path class="steam s2" d="M455 86 q-14 -16 0 -32 q14 -16 0 -32"/>
+  <path class="steam s3" d="M610 96 q-14 -16 0 -32 q14 -16 0 -32"/>
+
+  <g class="tray" filter="url(#shadow)">
+    <!-- 読みがな -->
+    <text class="ruby" x="450" y="112" text-anchor="middle">ぐらぐら</text>
+    <!-- お盆 -->
+    <ellipse cx="450" cy="300" rx="372" ry="40" fill="url(#wood)" stroke="#5a3f28" stroke-width="8"/>
+    <ellipse cx="450" cy="292" rx="350" ry="24" fill="#b47a40" opacity="0.6"/>
+    <!-- GURA² -->
+    <text class="letter g g1" x="188" y="292" text-anchor="middle">G</text>
+    <text class="letter g g2" x="342" y="292" text-anchor="middle">U</text>
+    <text class="letter g g3" x="496" y="292" text-anchor="middle">R</text>
+    <text class="letter g g4" x="648" y="292" text-anchor="middle">A</text>
+    <text class="sq g g5" x="770" y="178" text-anchor="middle">2</text>
+  </g>
+
+  <!-- ステーキ の札(鉄板の木の台のような板) -->
+  <g filter="url(#shadow)">
+    <rect x="262" y="338" width="376" height="74" rx="20" fill="#3a2416" stroke="#c99a5c" stroke-width="5"/>
+    <circle cx="300" cy="375" r="13" fill="url(#pellet)"/>
+    <circle cx="600" cy="375" r="13" fill="url(#pellet)"/>
+    <text class="banner" x="458" y="393" text-anchor="middle">ステーキ</text>
+  </g>
+</svg>

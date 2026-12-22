@@ -37,7 +37,7 @@ export function sign(mode = 'open', sub = '', { hold = 1.6, onFlip = null } = {}
   const root = $('fx'); if (!root) return;
   root.querySelectorAll('.signwrap').forEach((e) => e.remove());
   const [f, b] = SIGN[mode];
-  const face = (x, side) => `<div class="face ${side} ${x.cls}"><b>${x.en}</b><span>${x.ja}</span></div>`;
+  const face = (x, side) => `<div class="face ${side} ${x.cls}"><i class="brand">GURA<sup>2</sup> STEAK</i><b>${x.en}</b><span>${x.ja}</span></div>`;
   const el = document.createElement('div');
   el.className = 'signwrap';
   el.innerHTML = `<div class="sign"><i class="nail"></i><i class="cord l"></i><i class="cord r"></i><div class="board">${face(f, 'front')}${face(b, 'back')}</div>${sub ? `<div class="tag">${sub}</div>` : ''}</div>`;
