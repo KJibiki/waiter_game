@@ -362,7 +362,7 @@ window.addEventListener('blur', () => { hurryKey = false; keys.clear(); });
 const HURRY = 1.3;
 let hurryKey = false, hurryPad = false;
 const hurrying = () => hurryKey || hurryPad || !!window.__hurry;
-const STICK_MAX = 45; // スティックを端まで倒したときの板の傾き(°)
+const STICK_MAX = 80; // スティックを端まで倒したときの板の傾き(°)。物を渡して片側だけ残ると、荷重の傾きが 70° 近くになることがあるので、それより大きく
 const TRAY_MAX = 60;  // お盆(BLE)のときの上限。現実の板は、ゲーム上より大きく傾くため
 // 入力: 'stick'(スティック・キーボード・ゲームパッド)/ 'tray'(お盆、BLE)
 let inputMode = 'stick';
@@ -631,10 +631,6 @@ function loseItem(it) {
 }
 
 // お盆の物が落ちる。規定の回数に達したらゲームオーバー、そうでなければ、お盆を空にして続ける
-// 荷重の傾きの上限: 物を渡して片側だけが残ると、スティックの端(45°)でも支えきれない傾きになることがある
-// (大きいお盆で起きやすい)。それでは防ぎようがないので、荷重の傾きは LOAD_CAP までにする
-const LOAD_CAP = 40;
-const capLoad = (r) => { const m = Math.hypot(r.x, r.z); return m <= LOAD_CAP ? r : { x: r.x * LOAD_CAP / m, z: r.z * LOAD_CAP / m }; };
 // お盆の大きさ: ピークの間は大きく。終わったら、はみ出す物がなくなってから元に戻す
 function updateTraySize(dt) {
   const want = state.phase === 'play' && inPeak() ? TRAY_BIG : 1;
@@ -846,7 +842,7 @@ function step(dt) {
     }
   }
   updateTraySize(dt);
-  R = capLoad(loadAngle(state.items.filter((i) => i.state === 'landed' || i.state === 'leaving')));
+  R = loadAngle(state.items.filter((i) => i.state === 'landed' || i.state === 'leaving'));
   if (window.__autoBalance && state.phase === 'play') setP(R.x, R.z); // テスト用: 荷重を自動で打ち消す
   const trayPk = inputMode === 'tray' ? updateTrayP() : null;
   G = tilt(R, state.P);
@@ -945,7 +941,7 @@ function drawStatus() {
 
 function drawGauge(R) {
   const lv = $('level').getContext('2d'), c = 240;
-  const s = 480 / 72; // キャンバスは 480px。±36° を表示
+  const s = 480 / 160; // キャンバスは 480px。±80° を表示(スティックの端まで)
   lv.clearRect(0, 0, 480, 480);
   lv.strokeStyle = '#ddd'; lv.lineWidth = 1; lv.beginPath(); lv.moveTo(c, 0); lv.lineTo(c, 480); lv.moveTo(0, c); lv.lineTo(480, c); lv.stroke();
   const rx = c + R.x * s, rz = c + R.z * s;
