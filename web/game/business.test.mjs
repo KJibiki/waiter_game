@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { Business, STAGES, fmtClock, fmtLeft } from './business.js';
+import { Business, STAGES, LOSS_PTS, countLoss, scoreOf, fmtClock, fmtLeft } from './business.js';
 import { Restaurant, IRON_TOTAL, COOK_TOTAL, BAR_TOTAL } from './restaurant.js';
 
 let s = 777; const rng = () => (s = (s * 1664525 + 1013904223) % 4294967296) / 4294967296;
@@ -122,5 +122,27 @@ assert.ok(bad.visits <= 6, '片づけないと、席は1回しか使えないは
   r.arrive(6); r.update(0.1);
   assert.equal(r.byId(5).size, 6);
   r.update(0.1); assert.equal(r.byId(5).phase, 'wait'); assert.equal(r.ordersOf(r.byId(5)).length, 6); // 1人に1皿で、6皿(飲み物なら6杯)
+}
+// ---- 落とした物: 料理・洗った物・使った物で、減る点が違う ----
+{
+  const c = countLoss([{ kind: 'meal', table: 3 }, { kind: 'cupWater', table: 3 }, { kind: 'plates', n: 3, clean: true }, { kind: 'salad', n: 4, dirty: true }, { kind: 'cupEmpty', dirty: true }, { kind: 'cook', n: 2, dirty: true }]);
+  assert.deepEqual([c.meal, c.clean, c.dirty], [2, 3, 7]);
+  assert.equal(c.pts, 2 * LOSS_PTS.meal + 3 * LOSS_PTS.clean + 7 * LOSS_PTS.dirty);
+  const none = { meal: 0, clean: 0, dirty: 0, pts: 0 };
+  assert.deepEqual(scoreOf({ served: 10, bussed: 5, clear: true, loss: none }), { score: 1000 + 1000 + 200, stars: 3 });
+  assert.equal(scoreOf({ served: 10, bussed: 5, clear: true, loss: { meal: 0, clean: 3, dirty: 0, pts: 180 } }).stars, 2);
+  assert.equal(scoreOf({ served: 10, bussed: 5, clear: true, loss: c }).stars, 1);
+  assert.equal(scoreOf({ served: 1, bussed: 0, clear: false, loss: c }).score, 0); // 0 より下がらない
+}
+// ---- ゲームオーバーは、落とした回数だけ。肉の日は、料理を載せたまま落としたら1回で ----
+{
+  assert.ok(STAGES.every((st) => Object.keys(st.limits).join() === 'drop'));
+  const b = new Business(STAGES[1], rng);
+  b.drop(true); assert.equal(b.overReason(), null);
+  for (let i = 1; i < STAGES[1].limits.drop; i++) b.drop(false);
+  assert.equal(b.overReason(), 'drop');
+  const m = new Business(STAGES[4], rng);
+  m.drop(false); assert.equal(m.overReason(), null);
+  m.drop(true); assert.equal(m.overReason(), 'food');
 }
 console.log('business tests passed');

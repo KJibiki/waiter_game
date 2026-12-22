@@ -1,13 +1,14 @@
 // 営業の進行(画面に依存しない部分)
 // 1日の営業: 開店 → 営業(途中にピーク)→ 閉店(ラストオーダー。新しいお客さんは来ない)
 // 残り時間が 0 になるまで、ゲームオーバーにならなければクリア。
-// ゲームオーバー(ステージごとの回数): 皿を落とす / 冷めた料理を食べさせる / 席が空かずにお客さんが帰る(人数)
+// ゲームオーバー: 皿を落とした回数が、ステージの上限に達したとき(肉の日は、料理を載せたまま落としたら1回でアウト)
+// 料理が冷める・お客さんが帰る、はない(行き先は自動で選ぶので、時間で減点しない)。落とした物の種類で、スコアが減る
 
 // 時間は秒(現実の時間)。clock は画面に出す店の時刻(始まり、終わり)
 // mass: 物の重さの倍率 / rcap: 載せる物で生まれる傾きの上限(°。これを超える場所には置かない)
 // groups: 1組の人数と、その割合 / tilt: 傾きの閾値(°。danger = 危険域の下限、dead = 即ゲームオーバー)
 // layout: 席の並び('normal' = ボックス席(2〜4人)8つ + カウンター席5つ、'meat' = ボックス席の2つを5・6人の席にする)
-// rest: 店の時間の設定(restaurant.js の T を上書き。eat = 食べる時間、heat = ペレットが熱い時間、coldPatience = 冷めたまま待てる時間)
+// rest: 店の時間の設定(restaurant.js の T を上書き。eat = 食べる時間)/ foodOut: 料理を載せたまま落としたら、1回でゲームオーバー
 export const STAGES = [
   {
     id: 1, name: '平日のランチ', clock: ['11:00', '14:00'], tutorial: true, // 練習: 2人までの組だけ。傾きの閾値がゆるい
@@ -15,62 +16,78 @@ export const STAGES = [
     open: 30, business: 170, closing: 40,                // 合計 4 分
     interval: { open: 26, business: 22, peak: 18 },      // お客さん(1組)が来る間隔の平均(秒)
     peak: [0.35, 0.7],                                   // 営業の中で、混む時間(割合)
-    patience: 70,                                        // 席が空くのを待てる時間(秒)
-    limits: { drop: 3, cold: 3, walkout: 8 },            // ゲームオーバーになる回数(帰宅は人数)
+    limits: { drop: 3 },
     event: { every: 60, put: 0.5 },                      // 突発イベントの間隔の平均(秒)と、「置く」の割合(残りは「取る」)
     mass: 1.0, rcap: 28,
-    rest: { eat: [14, 22], heat: [14, 24], coldPatience: 45 },
+    rest: { eat: [14, 22] },
   },
   {
     id: 2, name: '平日のディナー', clock: ['17:00', '21:00'],
     open: 30, business: 190, closing: 40,                // 約 4.5 分
     interval: { open: 25, business: 21, peak: 17.5 },
     peak: [0.3, 0.7],
-    patience: 65,
-    limits: { drop: 3, cold: 3, walkout: 8 },
+    limits: { drop: 3 },
     event: { every: 45, put: 0.5 },
     mass: 1.05, rcap: 30,
-    rest: { eat: [14, 22], heat: [13, 22], coldPatience: 42 },
+    rest: { eat: [14, 22] },
   },
   {
     id: 3, name: '休日のランチ', clock: ['11:00', '15:00'],
     open: 30, business: 220, closing: 50,                // 5 分
     interval: { open: 28, business: 24, peak: 20 },
     peak: [0.3, 0.7],
-    patience: 62,
-    limits: { drop: 2, cold: 3, walkout: 8 },
+    limits: { drop: 2 },
     event: { every: 38, put: 0.5 },
     mass: 1.1, rcap: 32,
-    rest: { eat: [15, 23], heat: [12, 21], coldPatience: 40 },
+    rest: { eat: [15, 23] },
   },
   {
     id: 4, name: '休日のディナー', clock: ['17:00', '22:00'],
     open: 30, business: 250, closing: 50,                // 5.5 分
     interval: { open: 28, business: 24, peak: 20.5 },
     peak: [0.25, 0.75],
-    patience: 60,
-    limits: { drop: 2, cold: 3, walkout: 8 },
+    limits: { drop: 2 },
     event: { every: 30, put: 0.45 },
     mass: 1.15, rcap: 33,
-    rest: { eat: [15, 23], heat: [12, 20], coldPatience: 38 },
+    rest: { eat: [15, 23] },
   },
   {
-    id: 5, name: '肉の日', clock: ['11:00', '21:00'], layout: 'meat', // 5・6人の組が来る(大きな席が2つ)
+    id: 5, name: '肉の日', clock: ['11:00', '21:00'], layout: 'meat', foodOut: true, // 5・6人の組が来る(大きな席が2つ)。料理を落としたら即アウト
     groups: [[1, 0.12], [2, 0.3], [3, 0.2], [4, 0.16], [5, 0.12], [6, 0.1]],
     open: 30, business: 280, closing: 50,                // 6 分
     interval: { open: 28, business: 24, peak: 20 },
     peak: [0.2, 0.8],
-    patience: 58,
-    limits: { drop: 2, cold: 3, walkout: 10 },          // 大きな組が帰ると、人数が多い
+    limits: { drop: 2 },
     event: { every: 22, put: 0.45 },
     mass: 1.2, rcap: 34,
-    rest: { eat: [15, 23], heat: [13, 21], coldPatience: 36 },
+    rest: { eat: [15, 23] },
   },
 ];
 
 export const PHASE_LABEL = { open: '開店', business: '営業中', closing: 'ラストオーダー', closed: '閉店' };
 export const GROUP_W = [[1, 0.2], [2, 0.45], [3, 0.25], [4, 0.1]]; // 1組の人数と、その割合(ステージに groups がなければ)
 export const TILT = { danger: 13, dead: 20 }; // 傾きの閾値(ステージに tilt がなければ)
+
+// 落とした物の種類と、減るスコア(1皿・1枚・1つあたり)
+//  meal = 料理(運んでいる料理・飲み物)/ clean = 洗った物(鉄板・サラダ皿・調理器具)/ dirty = 使った物(汚れた鉄板・サラダ皿・コップ・調理器具)
+export const LOSS_PTS = { meal: 300, clean: 60, dirty: 30 };
+export const LOSS_LABEL = { meal: '料理', clean: '洗った物', dirty: '使った物' };
+export function lossKind(it) {
+  if (it.table && (it.kind === 'meal' || it.kind === 'cupWater')) return 'meal';
+  return it.clean ? 'clean' : 'dirty';
+}
+// 落とした物を数える: { meal, clean, dirty, pts }
+export function countLoss(items) {
+  const c = { meal: 0, clean: 0, dirty: 0, pts: 0 };
+  for (const it of items) { const k = lossKind(it), n = it.kind === 'meal' || it.kind === 'cupWater' || it.kind === 'cupEmpty' ? 1 : it.n || 1; c[k] += n; c.pts += n * LOSS_PTS[k]; }
+  return c;
+}
+// スコア: 提供 100・下膳 40・クリア 1000 から、落とした物の分を引く。星(クリアのとき): 落とさなければ3、料理は落とさなければ2、それ以外は1
+export function scoreOf({ served, bussed, clear, loss }) {
+  const score = Math.max(0, served * 100 + bussed * 40 + (clear ? 1000 : 0) - loss.pts);
+  const any = loss.meal + loss.clean + loss.dirty > 0;
+  return { score, stars: clear ? (!any ? 3 : loss.meal === 0 ? 2 : 1) : 0 };
+}
 
 const toMin = (s) => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
 export const fmtClock = (min) => `${Math.floor(min / 60)}:${String(Math.floor(min % 60)).padStart(2, '0')}`;
@@ -81,6 +98,7 @@ export class Business {
     this.s = stage; this.rng = rng;
     this.t = 0; this.phase = 'open';
     this.drops = 0;                       // 皿を落とした回数
+    this.foodDrops = 0;                   // 料理を載せたまま落とした回数
     this.arrived = 0;                     // 来たお客さん(組)
     this.nextArrive = 2;                  // 最初のお客さんは、開店してすぐ
     this.nextEvent = stage.open + this.gap(stage.event.every);
@@ -137,13 +155,11 @@ export class Business {
   }
   fired() { this.pending = null; this.nextEvent = this.t + this.gap(this.s.event.every); }
 
-  drop() { this.drops++; }
+  drop(food = false) { this.drops++; if (food) this.foodDrops++; }
   // ゲームオーバーの理由(なければ null)
-  overReason(rest) {
-    const L = this.s.limits;
-    if (this.drops >= L.drop) return 'drop';
-    if (rest.colds >= L.cold) return 'cold';
-    if (rest.walkouts >= L.walkout) return 'walkout';
+  overReason() {
+    if (this.s.foodOut && this.foodDrops > 0) return 'food';
+    if (this.drops >= this.s.limits.drop) return 'drop';
     return null;
   }
 }

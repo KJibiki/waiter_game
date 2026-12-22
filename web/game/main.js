@@ -3,7 +3,7 @@ import { MASS, X0, DANGER_MIN, DEAD, DANGER_SEC, WEIGHT_RAMP, itemMass, ease, lo
 import { WALK_SPEED, WALK_ACC, ROOM, NODES, TABLES, STOPS, ZONES, FLOOR_Y, SALAD, BAR_SEAT, routeBetween, orderStops, placeOf, Walker, yawOf, setLayout, layoutName, tableName } from './stage.js';
 import { RestaurantView } from './stage3d.js';
 import { Restaurant } from './restaurant.js';
-import { Business, STAGES, PHASE_LABEL, TILT, GROUP_W, fmtClock, fmtLeft } from './business.js';
+import { Business, STAGES, PHASE_LABEL, TILT, GROUP_W, LOSS_LABEL, countLoss, scoreOf, fmtClock, fmtLeft } from './business.js';
 import { makeItemMesh } from './props.js';
 import { Bgm } from './bgm.js';
 import * as fx from './fx.js';
@@ -59,7 +59,7 @@ const markerGeo = (kind) => (markerGeos[kind] ||= new THREE.CircleGeometry(marke
 // ---------- ゲームの状態 ----------
 const state = {
   phase: 'ready', // ready, play, falling, over
-  t: 0, served: 0, bussed: 0, items: [], judge: new Judge(), rStat: { n: 0, sum: 0, max: 0, over13: 0, over20: 0 },
+  t: 0, served: 0, bussed: 0, loss: { meal: 0, clean: 0, dirty: 0, pts: 0 }, items: [], judge: new Judge(), rStat: { n: 0, sum: 0, max: 0, over13: 0, over20: 0 },
   P: { x: 0, z: 0 }, overAt: 0, gameId: 0,
 };
 const MARKER_SEC = 1.2, FALL_SEC = 0.8, LEAVE_SEC = 1.0;
@@ -152,7 +152,7 @@ const walker = new Walker(NODES.K, yawOf(...START.face));
 let stageIdx = 0;
 let biz = new Business(STAGES[stageIdx]);
 const lim = () => biz.s.tilt ?? TILT; // このステージの傾きの閾値 { danger, dead }
-const newRestaurant = () => new Restaurant(TABLES.map((t) => ({ id: t.id, min: t.min, cap: t.cap })), Math.random, { flow: true, patience: STAGES[stageIdx].patience, T: STAGES[stageIdx].rest });
+const newRestaurant = () => new Restaurant(TABLES.map((t) => ({ id: t.id, min: t.min, cap: t.cap })), Math.random, { flow: true, patience: Infinity, T: { ...STAGES[stageIdx].rest, heat: [1e9, 1e9] } }); // 料理は冷めない・お客さんは帰らない
 const rest = newRestaurant();
 const newRun = () => ({ biasA: 0, mode: 'turn', at: 'K', to: null, dest: null, legs: [], tasks: [], workT: 0, settleT: 0, step: 'drop', chooseT: 0, pref: null, loading: false, loadWait: 0, msg: '', msgT: 0 });
 const run = newRun();
@@ -447,7 +447,7 @@ setManualRoute(settings.manualRoute);
 function reset() {
   clearTray();
   state.rStat = { n: 0, sum: 0, max: 0, over13: 0, over20: 0 };
-  state.gameId++; state.t = 0; state.served = 0; state.bussed = 0; state.judge = new Judge(lim()); state.graceT = 0; state.phase = 'play'; runReset(); rig.position.set(NODES.K[0], 0, NODES.K[1]); rig.rotation.y = walker.ry;
+  state.gameId++; state.t = 0; state.served = 0; state.bussed = 0; state.loss = { meal: 0, clean: 0, dirty: 0, pts: 0 }; state.judge = new Judge(lim()); state.graceT = 0; state.phase = 'play'; runReset(); rig.position.set(NODES.K[0], 0, NODES.K[1]); rig.rotation.y = walker.ry;
   setP(0, 0);
   fx.clearFx(); fx.stopConfetti(); state.peakOn = false; clearTimeout(resultTimer);
   fx.banner('🏮', '営業開始', `${STAGES[stageIdx].name}(${STAGES[stageIdx].clock.join('〜')})`, 'good', 2.2); sfx.open();
@@ -472,7 +472,7 @@ function buildStages() {
     return `<button class="stage-card" data-i="${i}">${cleared.includes(st.id) ? '<span class="star">クリア</span>' : ''}
       <div class="no">STAGE ${st.id}${st.tutorial ? '・練習' : ''}</div><h3>${st.name}</h3>
       <div class="meta">${st.clock[0]}〜${st.clock[1]}(${min}分)<br>お客さん: 1組 ${Math.max(...(st.groups || GROUP_W).map(([n]) => n))}人まで・突発イベント: ${EVENT_LABEL(st.event.every)}${st.tilt ? `<br>傾きの判定がゆるい(${st.tilt.danger}° / ${st.tilt.dead}°)` : ''}</div>
-      <div class="lim"><span>落とす ${L.drop}回</span><span>冷め ${L.cold}回</span><span>帰宅 ${L.walkout}人</span></div>
+      <div class="lim"><span>落とす ${L.drop}回まで</span>${st.foodOut ? '<span class="ng">料理を落としたら即アウト</span>' : ''}</div>
       ${best[st.id] ? `<div class="stars">${'★'.repeat(best[st.id].stars)}<i>${'★'.repeat(3 - best[st.id].stars)}</i><small>ベスト ${best[st.id].score.toLocaleString()}</small></div>` : ''}</button>`;
   }).join('');
   for (const b of document.querySelectorAll('.stage-card')) b.addEventListener('click', () => startStage(Number(b.dataset.i)));
@@ -494,12 +494,7 @@ function toTitle() {
 }
 // 結果の画面
 // スコア: 提供 100・下膳 40・クリア 1000、失敗で減る。星(クリアのとき): 失敗の多さ(上限に対する割合の合計)で 1〜3
-function rating(clear) {
-  const L = biz.s.limits;
-  const score = Math.max(0, state.served * 100 + state.bussed * 40 + (clear ? 1000 : 0) - biz.drops * 300 - rest.colds * 300 - rest.walkouts * 50);
-  const p = biz.drops / L.drop + rest.colds / L.cold + rest.walkouts / L.walkout;
-  return { score, stars: clear ? (p <= 0.25 ? 3 : p <= 0.75 ? 2 : 1) : 0 };
-}
+function rating(clear) { return scoreOf({ served: state.served, bussed: state.bussed, clear, loss: state.loss }); }
 let resultTimer = 0;
 function showResult(clear, title, msg, first = false) {
   const { score, stars } = rating(clear), id = biz.s.id, old = best[id] || { stars: 0, score: 0 };
@@ -513,7 +508,9 @@ function showResult(clear, title, msg, first = false) {
   $('result-stars').querySelectorAll('span').forEach((e) => e.classList.remove('on'));
   $('result-pts').textContent = '0';
   $('result-best').textContent = record && old.score ? `🎊 自己ベスト更新!(前回 ${old.score.toLocaleString()})` : clear && old.score ? `ベスト ${old.score.toLocaleString()}` : '';
-  $('result-stats').innerHTML = [['提供', state.served, ''], ['下膳', state.bussed, ''], ['来店', biz.arrived, ' 組'], ['帰宅', rest.walkouts, ' 人'], ['落とした', biz.drops, ' 回'], ['冷めた料理', rest.colds, ' 回']]
+  const Ls = state.loss;
+  $('result-stats').innerHTML = [['提供', state.served, ''], ['下膳', state.bussed, ''], ['来店', biz.arrived, ' 組'], ['落とした', biz.drops, ' 回'],
+    [`落とした${LOSS_LABEL.meal}`, Ls.meal, ''], [`落とした${LOSS_LABEL.clean}・${LOSS_LABEL.dirty}`, Ls.clean + Ls.dirty, '']]
     .map(([k, v, u]) => `<div><b data-v="${v}" data-u="${u}">0${u}</b><span>${k}</span></div>`).join('');
   const panel = document.querySelector('#screen-result .panel'); panel.classList.remove('clear', 'over'); void panel.offsetWidth; panel.classList.add(clear ? 'clear' : 'over');
   const next = clear && stageIdx + 1 < STAGES.length;
@@ -526,7 +523,7 @@ function finishGame(clear, title, msg, first = false) {
   const { score, stars } = showResult(clear, title, msg, first), gid = state.gameId;
   fx.clearFx();
   if (clear) { fx.stamp('閉店!', 'good', lines.pick(lines.CLEAR_SUB)); sfx.fanfare(); fx.confetti(120, 'sides'); }
-  else { fx.stamp('ゲームオーバー', 'bad', lines.pick(lines.OVER_SUB[biz.overReason(rest)] || lines.OVER_SUB.drop)); sfx.gameover(); }
+  else { fx.stamp('ゲームオーバー', 'bad', lines.pick(lines.OVER_SUB[biz.overReason()] || lines.OVER_SUB.drop)); sfx.gameover(); }
   clearTimeout(resultTimer);
   resultTimer = setTimeout(() => {
     if (gid !== state.gameId) return;
@@ -613,15 +610,6 @@ function updateItems(dt) {
   state.items = state.items.filter((i) => i.state !== 'gone');
 }
 
-// ゲームオーバー(皿を落とした以外: 冷めた料理・帰宅)
-function endGame(reason) {
-  bgm.running = false; bgm.stop();
-  state.phase = 'over'; fx.shake(0.12, 0.5); fx.flash('#c2352b', true);
-  const L = biz.s.limits;
-  const why = reason === 'cold' ? `冷めた料理を ${L.cold} 回、お客さんに食べさせてしまいました。ペレットが冷めたら、キッチンで交換しましょう。`
-    : `席が空かずに、${rest.walkouts} 人のお客さんが帰ってしまいました(${L.walkout} 人まで)。食べ終わったテーブルは、早めに片づけましょう。`;
-  finishGame(false, 'ゲームオーバー', `${why}<br>営業の残り ${fmtLeft(biz.left)}`);
-}
 // 閉店まで、ゲームオーバーにならなかった
 function endClear() {
   bgm.running = false; bgm.stop();
@@ -642,8 +630,11 @@ function loseItem(it) {
 
 // お盆の物が落ちる。規定の回数に達したらゲームオーバー、そうでなければ、お盆を空にして続ける
 function startFalling(G) {
-  biz.drop();
-  const final = biz.overReason(rest) === 'drop';
+  // 落とした物を数える(種類ごとにスコアが減る)。料理を載せていたか
+  const lost = countLoss(state.items.filter((i) => ['marker', 'falling', 'landed'].includes(i.state)));
+  for (const k of ['meal', 'clean', 'dirty', 'pts']) state.loss[k] += lost[k];
+  biz.drop(lost.meal > 0);
+  const why = biz.overReason(), final = !!why;
   if (final) { bgm.running = false; bgm.stop(); }
   state.phase = 'falling'; state.overAt = state.t; state.broke = false;
   const gid = state.gameId;
@@ -658,19 +649,22 @@ function startFalling(G) {
   state.slideG = { x: G.x, z: G.z };
   const how = state.judge.over === 'instant' ? 'お盆が大きく傾いて' : '危険な傾きが2秒続いて';
   fx.shake(0.18, 0.7); fx.flash('#c2352b', true);
-  if (!final) fx.banner('💥', lines.pick(lines.DROP), `${lines.pick(lines.DROP_SUB)}(落とした ${biz.drops}/${biz.s.limits.drop})`, 'bad', 2.6);
+  const lostText = ['meal', 'clean', 'dirty'].filter((k) => lost[k]).map((k) => `${LOSS_LABEL[k]} ${lost[k]}`).join('・');
+  if (!final) fx.banner('💥', lines.pick(lines.DROP), `${lines.pick(lines.DROP_SUB)}<br>${lostText || '何も載っていなかった'}  −${lost.pts}点(落とした ${biz.drops}/${biz.s.limits.drop})`, 'bad', 2.8);
   setTimeout(() => { if (gid === state.gameId && !state.broke) { state.broke = true; playBreak(); } }, 1500);
   setTimeout(() => {
     if (gid !== state.gameId) return;
     if (final) {
       state.phase = 'over';
-      finishGame(false, 'ゲームオーバー', `${how}、お皿を落としました(${biz.drops} 回目。${biz.s.limits.drop} 回でゲームオーバー)。<br>営業の残り ${fmtLeft(biz.left)}`);
+      const msg = why === 'food' ? `${how}、料理を載せたまま落としました。${biz.s.name}は、料理を1回でも落とすとゲームオーバーです。`
+        : `${how}、お皿を落としました(${biz.drops} 回目。${biz.s.limits.drop} 回でゲームオーバー)。`;
+      finishGame(false, 'ゲームオーバー', `${msg}<br>営業の残り ${fmtLeft(biz.left)}`);
       return;
     }
     // 続ける: 落ちた物を片づけ、少しの間(立て直し)は傾きで落ちない
     for (const it of state.items) { it.mesh.parent && it.mesh.parent.remove(it.mesh); it.mark && it.mark.parent && it.mark.parent.remove(it.mark); }
     state.items = []; state.judge = new Judge(lim()); state.slideG = null; state.graceT = GRACE_SEC; state.phase = 'play';
-    fx.floatText('作り直しだ…', '#ffb3a8');
+    fx.floatText(lost.meal ? `作り直しだ… −${lost.pts}` : `−${lost.pts}`, '#ffb3a8');
   }, final ? 2600 : 2000);
 }
 const GRACE_SEC = 1.5; // 落としたあと、傾きで落ちない時間(秒)
@@ -829,7 +823,6 @@ function step(dt) {
       rest.update(dt); updateRun(dt); updateItems(dt);
       const ev = biz.dueEvent(); if (ev && tryEvent(ev)) biz.fired();
       const evs = rest.log.splice(0); view.guests(evs, rest);
-      for (const e of evs) if (e.type === 'walkout' && biz.overReason(rest) !== 'walkout') { const g = lines.walkoutLine(); fx.banner(g.icon, `「${g.quote}」`, `${e.n}人が帰ってしまった(帰宅 ${rest.walkouts}/${biz.s.limits.walkout} 人)`, 'bad'); fx.flash('#c2352b'); sfx.doorbell(); }
     }
   }
   R = loadAngle(state.items.filter((i) => i.state === 'landed' || i.state === 'leaving'));
@@ -840,9 +833,7 @@ function step(dt) {
     // お盆のときは、30ms の間の最小・最大から、一瞬の傾きも判定に使う
     if (!frozen && state.graceT > 0) state.graceT -= dt; // 落としたあとの立て直し
     const over = frozen || state.graceT > 0 ? false : state.judge.step(G, dt, trayPk ? peakTilt(R, trayPk) : undefined);
-    const why = biz.overReason(rest);
     if (over) startFalling(G);
-    else if (why === 'cold' || why === 'walkout') endGame(why);
     else if (biz.phase === 'closed') endClear();
     if (!frozen) { // 難しさの目安: 荷重による傾き |R| の記録
       const m = mag(R), st = state.rStat;
@@ -860,7 +851,7 @@ window.__sim = (sec, dt = 1 / 30) => {
   view.sync(rest, state.t, dt);
   const st = state.rStat;
   return { t: +biz.t.toFixed(1), phase: state.phase, biz: biz.phase, served: state.served, bussed: state.bussed, arrived: biz.arrived, visits: rest.visits,
-    walkouts: rest.walkouts, colds: rest.colds, drops: biz.drops, avgR: +(st.sum / Math.max(1, st.n)).toFixed(1), maxR: +st.max.toFixed(1), over13s: +st.over13.toFixed(1), over20s: +st.over20.toFixed(1),
+    drops: biz.drops, lostPts: state.loss.pts, avgR: +(st.sum / Math.max(1, st.n)).toFixed(1), maxR: +st.max.toFixed(1), over13s: +st.over13.toFixed(1), over20s: +st.over20.toFixed(1),
     result: state.phase === 'over' ? $('result-title').textContent : '' };
 };
 
@@ -889,7 +880,7 @@ function drawHud(R, G) {
   if (settings.showRmap) drawRestaurantMap();
 }
 // 左上: 営業の状況(店の時刻・営業の段階・1日の進み具合・失敗の残り・提供の数)
-const hudPrev = { key: '', drops: 0, colds: 0, walk: 0, served: 0, bussed: 0, wait: 0 };
+const hudPrev = { key: '', drops: 0, lost: 0, served: 0, bussed: 0, wait: 0 };
 const setText = (el, v) => { if (el.textContent !== v) el.textContent = v; };
 const replay = (el, cls) => { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); };
 const inPeak = () => { const s = biz.s, k = (biz.t - s.open) / s.business; return biz.phase === 'business' && k >= s.peak[0] && k < s.peak[1]; };
@@ -902,8 +893,9 @@ function lifeRow(id, n, lim) {
 function drawStatus() {
   const s = biz.s, L = s.limits;
   if (hudPrev.key !== `${s.id}/${state.gameId}`) { // ステージが変わった: 名前と、1日の帯の割合
-    hudPrev.key = `${s.id}/${state.gameId}`; Object.assign(hudPrev, { drops: 0, colds: 0, walk: 0, served: 0, bussed: 0, wait: 0 });
+    hudPrev.key = `${s.id}/${state.gameId}`; Object.assign(hudPrev, { drops: 0, lost: 0, served: 0, bussed: 0, wait: 0 });
     setText($('st-no'), `STAGE ${s.id}${s.tutorial ? '・練習' : ''}`); setText($('st-name'), s.name);
+    $('lv-food').classList.toggle('hidden', !s.foodOut);
     const segs = document.querySelectorAll('#st-day .sg'), tot = biz.total;
     [s.open, s.business, s.closing].forEach((v, i) => { segs[i].style.width = `${(v / tot) * 100}%`; });
     $('st-peak').style.left = `${s.peak[0] * 100}%`; $('st-peak').style.width = `${(s.peak[1] - s.peak[0]) * 100}%`;
@@ -915,15 +907,16 @@ function drawStatus() {
   if (ph.className !== cls) { ph.className = cls; ph.textContent = peak ? '🔥 ピークタイム' : PHASE_LABEL[biz.phase]; }
   $('status').classList.toggle('last', biz.left <= 30 && biz.phase !== 'closed');
   $('st-now').style.width = `${Math.min(100, (biz.t / biz.total) * 100)}%`;
-  lifeRow('lv-drop', biz.drops, L.drop); lifeRow('lv-cold', rest.colds, L.cold); lifeRow('lv-walk', Math.min(rest.walkouts, L.walkout), L.walkout);
-  // 増えたら、揺らす・弾ませる
+  lifeRow('lv-drop', biz.drops, L.drop);
   if (biz.drops > hudPrev.drops) replay($('lv-drop'), 'hit');
-  if (rest.colds > hudPrev.colds) { replay($('lv-cold'), 'hit'); if (state.phase === 'play') { const g = lines.guestLine('cold'); fx.banner(g.icon, `「${g.quote}」`, `冷めた料理を食べさせてしまった(${rest.colds}/${L.cold} 回)`, 'bad'); fx.flash('#3fa8e8'); sfx.cold(); } }
-  if (rest.walkouts > hudPrev.walk) replay($('lv-walk'), 'hit');
+  // スコア(いまの点。クリアの 1000 点は含まない)
+  const pts = scoreOf({ served: state.served, bussed: state.bussed, clear: false, loss: state.loss }).score;
+  setText($('st-score'), pts.toLocaleString()); setText($('st-lost'), state.loss.pts ? `落として −${state.loss.pts.toLocaleString()}` : '');
+  if (state.loss.pts > hudPrev.lost) replay($('st-scorebox'), 'hit');
   const chip = (id, v, prev) => { const b = $(id).querySelector('b'); setText(b, String(v)); if (v > prev) replay($(id), 'bump'); };
   chip('sc-served', state.served, hudPrev.served); chip('sc-bussed', state.bussed, hudPrev.bussed);
   const wait = rest.lobby.length; chip('sc-wait', wait, hudPrev.wait); $('sc-wait').classList.toggle('alert', wait > 0);
-  Object.assign(hudPrev, { drops: biz.drops, colds: rest.colds, walk: rest.walkouts, served: state.served, bussed: state.bussed, wait });
+  Object.assign(hudPrev, { drops: biz.drops, lost: state.loss.pts, served: state.served, bussed: state.bussed, wait });
 }
 
 function drawGauge(R) {
