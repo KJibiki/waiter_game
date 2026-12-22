@@ -494,7 +494,7 @@ function buildStages() {
     return `<button class="stage-card" data-i="${i}">${cleared.includes(st.id) ? '<span class="star">クリア</span>' : ''}
       <div class="no">STAGE ${st.id}${st.tutorial ? '・練習' : ''}</div><h3>${st.name}</h3>
       <div class="meta">${st.clock[0]}〜${st.clock[1]}・${min}分</div>
-      <div class="lim"><span>落とす ${L.drop}回まで</span>${st.foodOut ? '<span class="ng">料理を落としたら即アウト</span>' : ''}</div>
+      <div class="lim"><span>落下制限 ${L.drop}回</span>${st.foodOut ? '<span class="ng">料理を落としたら即アウト</span>' : ''}</div>
       ${best[st.id] ? `<div class="stars">${'★'.repeat(best[st.id].stars)}<i>${'★'.repeat(3 - best[st.id].stars)}</i><small>ベスト ${best[st.id].score.toLocaleString()}</small></div>` : ''}</button>`;
   }).join('');
   for (const b of document.querySelectorAll('.stage-card')) {
