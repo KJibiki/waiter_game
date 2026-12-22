@@ -1,11 +1,12 @@
 import * as THREE from './lib/three.module.js';
-import { X0, DANGER_MIN, DEAD, DANGER_SEC, WEIGHT_RAMP, itemMass, ease, loadAngle, tilt, mag, Judge } from './logic.js';
-import { ROOM, NODES, TABLES, STOPS, ZONES, FLOOR_Y, SALAD, routeBetween, orderStops, placeOf, Walker, yawOf } from './stage.js';
+import { MASS, X0, DANGER_MIN, DEAD, DANGER_SEC, WEIGHT_RAMP, itemMass, ease, loadAngle, tilt, mag, Judge } from './logic.js';
+import { ROOM, NODES, TABLES, STOPS, ZONES, FLOOR_Y, SALAD, BAR_SEAT, routeBetween, orderStops, placeOf, Walker, yawOf, setLayout, layoutName, tableName } from './stage.js';
 import { RestaurantView } from './stage3d.js';
 import { Restaurant } from './restaurant.js';
-import { Business, STAGES, PHASE_LABEL, fmtClock, fmtLeft } from './business.js';
+import { Business, STAGES, PHASE_LABEL, TILT, GROUP_W, fmtClock, fmtLeft } from './business.js';
 import { makeItemMesh } from './props.js';
 import { Bgm } from './bgm.js';
+import * as fx from './fx.js';
 import { TrayController, SimTray, applyAxis, applyZero, calibStats, peakTilt, CALIB_SEC, CALIB_TRIES } from './tray.js';
 
 const $ = (id) => document.getElementById(id);
@@ -38,6 +39,16 @@ function noise(dur, vol, hp, delay = 0) {
 const playPlace = () => { tone(1150, 0.05, 'triangle', 0.25); tone(620, 0.06, 'square', 0.06); noise(0.03, 0.12, 3000); };
 const playBreak = () => { noise(0.4, 0.45, 2200); [2600, 3300, 1900, 2900].forEach((f, i) => tone(f, 0.18, 'sine', 0.12, i * 0.05)); };
 const playServe = () => { tone(660, 0.12, 'sine', 0.15); tone(880, 0.18, 'sine', 0.15, 0.1); };
+// 演出の音
+const playThud = () => { tone(110, 0.25, 'sine', 0.35); tone(70, 0.3, 'triangle', 0.25, 0.02); noise(0.15, 0.25, 200); [1500, 1900].forEach((f, i) => tone(f, 0.08, 'square', 0.05, 0.12 + i * 0.06)); };
+const playSwoosh = () => { noise(0.25, 0.25, 1800); tone(900, 0.12, 'sine', 0.08); tone(600, 0.14, 'sine', 0.08, 0.06); };
+const playChime = (up = true) => { const f = up ? [523, 659, 784] : [784, 622, 523]; f.forEach((v, i) => tone(v, 0.22, 'triangle', 0.16, i * 0.09)); };
+const playBuzz = () => { tone(180, 0.35, 'sawtooth', 0.12); tone(150, 0.4, 'sawtooth', 0.1, 0.12); };
+const playFanfare = () => {
+  [[523, 0], [659, 0.12], [784, 0.24], [1047, 0.36], [784, 0.52], [1047, 0.64]].forEach(([f, d]) => tone(f, 0.2, 'square', 0.07, d));
+  [523, 659, 784, 1047].forEach((f) => tone(f, 1.1, 'triangle', 0.1, 0.8));
+};
+const playStar = (i) => { tone(880 * 2 ** (i * 4 / 12), 0.25, 'sine', 0.2); tone(1760 * 2 ** (i * 4 / 12), 0.2, 'sine', 0.08, 0.04); };
 
 // ---------- 3D の準備 ----------
 const canvas = $('scene');
@@ -90,7 +101,7 @@ function randomPos(kind, mass) {
   const rmax = 0.93 - markerR(kind); // お盆からはみ出さない範囲で、端まで使う
   const free = (x, z) => state.items.every((o) => o.onto || Math.hypot(o.x - x, o.z - z) > markerR(o.kind) + markerR(kind) + 0.06);
   // いま載っている物と、これから載る物(しるし・落下中)を、全部の重さで数えた傾き
-  const now = loadAngle(state.items.filter((o) => o.state !== 'leaving' && o.state !== 'gone').map((o) => ({ w: o.onto ? o.mass : o.mass, x: o.x, z: o.z })));
+  const now = loadAngle(state.items.filter((o) => o.state !== 'leaving' && o.state !== 'gone').map((o) => ({ w: o.mass, x: o.x, z: o.z })));
   const cap = biz.s.rcap ?? 32;
   const ok = (x, z) => Math.hypot(now.x + X0 * mass * x, now.z + X0 * mass * z) <= cap;
   for (const [base, spread, rmin] of [[run.biasA, 0.8, 0.6], [run.biasA, 1.5, 0.5], [Math.atan2(-now.z, -now.x), 1.2, 0.3], [0, Math.PI, 0.2]]) {
@@ -108,16 +119,19 @@ function randomPos(kind, mass) {
     const m = Math.hypot(now.x + X0 * mass * x, now.z + X0 * mass * z);
     if (m < bestR) { bestR = m; best = { x, z }; }
   }
-  return best;
+  return bestR <= cap + 6 ? best : null; // それでも支えきれない傾きになるなら、載せない(その場に残す)
 }
 const massK = () => biz.s.mass ?? 1; // ステージの重さの倍率
 // 汚れた鉄板・サラダ皿は、お盆にある同じ物の山に重ねていく(重さが1か所にたまる)
-const STACK_LIMIT = { plates: 6, salad: 10 };
+const STACK_LIMIT = { plates: 4, salad: 10 };
 const stackH = (it) => (it.kind === 'plates' ? 0.06 : it.kind === 'salad' ? 0.03 : 0) * it.n;
 function stackTarget(spec) {
   if (!spec.dirty || !STACK_LIMIT[spec.kind]) return null;
+  // 重ねたあとの荷重の傾きが、ステージの上限を超える山には重ねない
+  const now = loadAngle(state.items.filter((o) => o.state !== 'leaving' && o.state !== 'gone').map((o) => ({ w: o.mass, x: o.x, z: o.z })));
+  const m = itemMass(spec) * massK(), cap = biz.s.rcap ?? 32;
   return state.items.find((o) => !o.onto && o.kind === spec.kind && o.dirty && ['marker', 'falling', 'landed'].includes(o.state)
-    && o.n + (o.pend || 0) + spec.n <= STACK_LIMIT[spec.kind]) || null;
+    && o.n + (o.pend || 0) + spec.n <= STACK_LIMIT[spec.kind] && Math.hypot(now.x + X0 * m * o.x, now.z + X0 * m * o.z) <= cap) || null;
 }
 // opt.markSec: しるしを出しておく時間(突発イベントは短い)、opt.color: しるしの色
 function spawnItem(spec, opt = {}) {
@@ -151,7 +165,8 @@ function mergeInto(it) {
 //   洗い場  : 汚れた鉄板・サラダ皿・調理器具を下ろす → 洗い終わった物を載せる
 const LOAD_MAX = 10;     // 1回に載せる料理の数
 const MAX_ITEMS = 10;    // お盆に載せる物の上限
-const CLEAN_TAKE = 10;   // 洗い場から持っていく鉄板の枚数の上限
+const CLEAN_TAKE = 6;    // 洗い場から持っていく鉄板の枚数の上限
+const CLEAN_STACK = 3;   // 洗った鉄板は、3枚ずつ重ねて運ぶ(重いので)
 const COOK_TAKE = 6;     // 調理器具を1回に運ぶ数の上限
 const COOK_STACK = 3;    // 調理器具は、入れ子にして3つまで重ねられる
 const MAX_STACK = 5;     // 鉄板・サラダ皿を重ねる枚数の上限
@@ -165,7 +180,8 @@ const walker = new Walker(NODES.K, yawOf(...START.face));
 // 営業(ステージ): 開店 → 営業 → 閉店。お客さんは入口から来て、片づいた席に座り、食べ終わったら帰る
 let stageIdx = 0;
 let biz = new Business(STAGES[stageIdx]);
-const newRestaurant = () => new Restaurant(TABLES.map((t) => t.id), Math.random, { flow: true, patience: STAGES[stageIdx].patience, T: STAGES[stageIdx].rest });
+const lim = () => biz.s.tilt ?? TILT; // このステージの傾きの閾値 { danger, dead }
+const newRestaurant = () => new Restaurant(TABLES.map((t) => ({ id: t.id, min: t.min, cap: t.cap })), Math.random, { flow: true, patience: STAGES[stageIdx].patience, T: STAGES[stageIdx].rest });
 const rest = newRestaurant();
 const newRun = () => ({ biasA: 0, mode: 'turn', at: 'K', to: null, dest: null, legs: [], tasks: [], workT: 0, settleT: 0, step: 'drop', chooseT: 0, pref: null, loading: false, loadWait: 0, msg: '', msgT: 0 });
 const run = newRun();
@@ -174,13 +190,15 @@ function runReset() {
   Object.assign(walker, { x: NODES.K[0], z: NODES.K[1], ry: yawOf(...START.face), v: 0, pts: [] });
   Object.assign(run, newRun());
   biz = new Business(STAGES[stageIdx]);
+  const lay = STAGES[stageIdx].layout || 'normal';
+  if (lay !== layoutName) { setLayout(lay); view.buildTables(); } // 肉の日は、席の並びが変わる
   Object.assign(rest, newRestaurant()); // 開店のとき、店は空っぽ(お客さんは、これから来る)
   view.clearGuests();
 }
 const trayItems = () => state.items.filter((i) => i.state !== 'leaving' && !i.onto);
 const trayCount = () => trayItems().length;
 const landed = () => state.items.filter((i) => i.state === 'landed');
-function leave(it, after) { if (it.state !== 'landed') return; it.state = 'leaving'; it.leaveT = state.t; playServe(); if (after) after(it); }
+function leave(it, after, sec) { if (it.state !== 'landed') return; it.state = 'leaving'; it.leaveT = state.t; it.leaveSec = sec; playServe(); if (after) after(it); }
 const say = (m) => { run.msg = m; run.msgT = state.t; };
 // 画面の上に、目立つ知らせを出す(突発イベント・お客さんが帰った・営業の段階)
 let alertT = -1e9;
@@ -194,11 +212,24 @@ const toH = (i) => (i.table && !i.cold) || (i.kind === 'salad' && i.clean);
 const toW = (i) => !!i.dirty;
 const toK = (i) => !!i.cold || (i.clean && (i.kind === 'plates' || i.kind === 'cook'));
 
+// 降ろす順番: 降ろすたびに、残った荷重の傾きが小さくなる物から(途中で急に傾かないように)
+function balancedOrder(list) {
+  const left = [...list], out = [];
+  let tx = 0, tz = 0;
+  for (const o of state.items) if (o.state === 'landed') { tx += o.mass * o.x; tz += o.mass * o.z; }
+  while (left.length) {
+    let bi = 0, bv = Infinity;
+    left.forEach((it, i) => { const v = Math.hypot(tx - it.mass * it.x, tz - it.mass * it.z); if (v < bv) { bv = v; bi = i; } });
+    const it = left.splice(bi, 1)[0]; tx -= it.mass * it.x; tz -= it.mass * it.z; out.push(it);
+  }
+  return out;
+}
+
 function beginWork(name) {
   run.biasA = Math.random() * Math.PI * 2; // この場所で置く物を寄せる向き
   Object.assign(run, { at: name, mode: 'work', step: 'drop', workT: 0, settleT: 0, tasks: [], loading: false, loadWait: 0 });
   const L = landed();
-  const dropAll = (list, fn) => list.forEach((it, k) => run.tasks.push({ at: 0.3 + k * 0.35, fn: () => leave(it, fn) }));
+  const dropAll = (list, fn) => balancedOrder(list).forEach((it, k) => run.tasks.push({ at: 0.3 + k * 0.35, fn: () => leave(it, fn) }));
   if (name === 'K') {
     dropAll(L.filter(toK), (it) => { if (it.cold) rest.dropCold(it.table); else if (it.kind === 'cook') rest.restockCook(it.n || 1); else rest.restock(it.n); });
   } else if (name === 'W') {
@@ -220,7 +251,7 @@ function beginWork(name) {
         if (slots <= 0) return; slots--;
         run.tasks.push({ at: run.workT + 0.1 + k * ITEM_GAP, fn: () => { if (take()) { if (!spawnItem(spec)) undo && undo(); } } }); k++;
       };
-      if (tb.phase === 'eat' && tb.cold) add({ kind: 'meal', cold: true, table: tid }, () => rest.takeCold(tid), () => { tb.phase = 'eat'; });
+      for (let k = rest.coldLeft(tb); k > 0; k--) add({ kind: 'meal', cold: true, table: tid }, () => rest.takeCold(tid), () => rest.untakeCold(tid)); // 冷めた鉄板(人数分)
       let p = tb.dirty.p, s = tb.dirty.s, c = tb.dirty.c;
       while (p > 0) { const n = Math.min(MAX_STACK, p); add({ kind: 'plates', n, dirty: true }, () => { rest.takeDirty(tid, n, 0, 0); return true; }, () => { tb.dirty.p += n; }); p -= n; }
       while (s > 0) { const n = Math.min(MAX_STACK, s); add({ kind: 'salad', n, dirty: true }, () => { rest.takeDirty(tid, 0, 0, n); return true; }, () => { tb.dirty.s += n; }); s -= n; }
@@ -296,13 +327,13 @@ function loadK(dt) {
 // 洗い場: 洗ったサラダ皿(サラダバーへ)、洗った調理器具・鉄板(キッチンへ)
 function loadW() {
   let slots = MAX_ITEMS - trayCount(), k = 0;
-  const stacks = (avail, take, spec, back, cap) => {
+  const stacks = (avail, take, spec, back, cap, per = MAX_STACK) => {
     let n = Math.min(cap, avail());
-    while (n > 0 && slots > 0) { const m = Math.min(MAX_STACK, n); take(m); n -= m; slots--; scheduleSpawn({ ...spec, n: m }, () => back(m), k++); }
+    while (n > 0 && slots > 0) { const m = Math.min(per, n); take(m); n -= m; slots--; scheduleSpawn({ ...spec, n: m }, () => back(m), k++); }
   };
   stacks(() => rest.wash.cleanS, (m) => rest.takeCleanS(m), { kind: 'salad', clean: true }, (m) => { rest.wash.cleanS += m; }, 15);
   for (let left = COOK_TAKE; left > 0 && slots > 0 && rest.wash.cleanK > 0;) { const m = rest.takeCleanK(Math.min(COOK_STACK, left)); left -= m; slots--; scheduleSpawn({ kind: 'cook', n: m, clean: true }, () => { rest.wash.cleanK += m; }, k++); }
-  stacks(() => rest.wash.clean, (m) => rest.takeClean(m), { kind: 'plates', clean: true }, (m) => { rest.wash.clean += m; }, CLEAN_TAKE);
+  stacks(() => rest.wash.clean, (m) => rest.takeClean(m), { kind: 'plates', clean: true }, (m) => { rest.wash.clean += m; }, CLEAN_TAKE, CLEAN_STACK);
 }
 // 載せ終わった(全部が落ちきって、少し経った)。重さは、歩き出してからも WEIGHT_RAMP かけて加わり続ける
 const SETTLE_SEC = 0.6;
@@ -345,9 +376,12 @@ window.addEventListener('keydown', (e) => {
   if (e.code.startsWith('Arrow')) { keys.add(e.code); e.preventDefault(); }
   if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
     if (e.code === 'KeyK') pickDest('K'); else if (e.code === 'KeyH') pickDest('H'); else if (e.code === 'KeyJ') pickDest('W');
+    else if (e.code === 'KeyM') toggleMap();
   }
 });
 for (const b of document.querySelectorAll('#dest button')) b.addEventListener('click', () => pickDest(b.dataset.p));
+function toggleMap() { $('rmapbox').classList.toggle('big'); }
+$('rmapbox').addEventListener('click', toggleMap);
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 const STICK_MAX = 45; // スティックを端まで倒したときの板の傾き(°)
 const TRAY_MAX = 60;  // お盆(BLE)のときの上限。現実の板は、ゲーム上より大きく傾くため
@@ -395,13 +429,18 @@ const saveSettings = () => { try { localStorage.setItem(SET_KEY, JSON.stringify(
 let cleared = [];
 try { cleared = JSON.parse(localStorage.getItem(PROG_KEY) || '[]'); } catch { cleared = []; }
 const saveCleared = () => { try { localStorage.setItem(PROG_KEY, JSON.stringify(cleared)); } catch { /* 無視 */ } };
+// ステージごとの最高の記録 { id: { stars, score } }
+const BEST_KEY = 'waiter.best';
+let best = {};
+try { best = JSON.parse(localStorage.getItem(BEST_KEY) || '{}'); } catch { best = {}; }
+const saveBest = () => { try { localStorage.setItem(BEST_KEY, JSON.stringify(best)); } catch { /* 無視 */ } };
 
 function setManualRoute(on) { manualRoute = on; $('manualroute').checked = on; if (!on) run.pref = null; }
 // 表示の切り替え(目標ゲージ、お盆の上、画面のスティック、店内マップ、数値)
 function applyView() {
   $('gaugebox').classList.toggle('hidden', !settings.showGauge);
   $('mapbox').classList.toggle('hidden', !settings.showMap);
-  $('rmap').classList.toggle('hidden', !settings.showRmap);
+  $('rmapbox').classList.toggle('hidden', !settings.showRmap);
   $('debug').classList.toggle('hidden', !settings.showDebug);
   const stickOn = settings.showStick && (inputMode !== 'tray' || MOCK);
   $('stick').classList.toggle('hidden', !stickOn); $('stickval').classList.toggle('hidden', !stickOn);
@@ -429,9 +468,10 @@ setManualRoute(settings.manualRoute);
 function reset() {
   clearTray();
   state.rStat = { n: 0, sum: 0, max: 0, over13: 0, over20: 0 };
-  state.gameId++; state.t = 0; state.served = 0; state.bussed = 0; state.judge = new Judge(); state.graceT = 0; state.phase = 'play'; runReset(); rig.position.set(NODES.K[0], 0, NODES.K[1]); rig.rotation.y = walker.ry;
+  state.gameId++; state.t = 0; state.served = 0; state.bussed = 0; state.judge = new Judge(lim()); state.graceT = 0; state.phase = 'play'; runReset(); rig.position.set(NODES.K[0], 0, NODES.K[1]); rig.rotation.y = walker.ry;
   setP(0, 0);
-  alertMsg(`${STAGES[stageIdx].name}: 開店しました! いらっしゃいませ`, 'info'); playServe();
+  fx.clearFx(); fx.stopConfetti(); state.peakOn = false; clearTimeout(resultTimer);
+  fx.banner('🏮', '開店!', `${STAGES[stageIdx].name}: いらっしゃいませ!`, 'good', 2.2); playChime();
 }
 function clearTray() {
   for (const it of state.items) { it.mesh.parent && it.mesh.parent.remove(it.mesh); it.mark && it.mark.parent && it.mark.parent.remove(it.mark); }
@@ -451,9 +491,10 @@ function buildStages() {
   $('stage-list').innerHTML = STAGES.map((st, i) => {
     const L = st.limits, min = Math.round((st.open + st.business + st.closing) / 60);
     return `<button class="stage-card" data-i="${i}">${cleared.includes(st.id) ? '<span class="star">クリア</span>' : ''}
-      <div class="no">STAGE ${st.id}</div><h3>${st.name}</h3>
-      <div class="meta">${st.clock[0]}〜${st.clock[1]}(${min}分)<br>突発イベント: ${EVENT_LABEL(st.event.every)}</div>
-      <div class="lim"><span>落とす ${L.drop}回</span><span>冷め ${L.cold}回</span><span>帰宅 ${L.walkout}人</span></div></button>`;
+      <div class="no">STAGE ${st.id}${st.tutorial ? '・練習' : ''}</div><h3>${st.name}</h3>
+      <div class="meta">${st.clock[0]}〜${st.clock[1]}(${min}分)<br>お客さん: 1組 ${Math.max(...(st.groups || GROUP_W).map(([n]) => n))}人まで・突発イベント: ${EVENT_LABEL(st.event.every)}${st.tilt ? `<br>傾きの判定がゆるい(${st.tilt.danger}° / ${st.tilt.dead}°)` : ''}</div>
+      <div class="lim"><span>落とす ${L.drop}回</span><span>冷め ${L.cold}回</span><span>帰宅 ${L.walkout}人</span></div>
+      ${best[st.id] ? `<div class="stars">${'★'.repeat(best[st.id].stars)}<i>${'★'.repeat(3 - best[st.id].stars)}</i><small>ベスト ${best[st.id].score.toLocaleString()}</small></div>` : ''}</button>`;
   }).join('');
   for (const b of document.querySelectorAll('.stage-card')) b.addEventListener('click', () => startStage(Number(b.dataset.i)));
   updateStageWarn();
@@ -469,20 +510,54 @@ function startStage(i) {
 }
 function toTitle() {
   bgm.running = false; bgm.stop();
-  state.gameId++; clearTray(); state.phase = 'ready'; paused = false;
+  state.gameId++; clearTray(); state.phase = 'ready'; paused = false; fx.clearFx(); clearTimeout(resultTimer);
   showScreen('title');
 }
 // 結果の画面
-function showResult(clear, title, msg) {
-  $('result-badge').textContent = clear ? '🎉' : '💥';
+// スコア: 提供 100・下膳 40・クリア 1000、失敗で減る。星(クリアのとき): 失敗の多さ(上限に対する割合の合計)で 1〜3
+function rating(clear) {
+  const L = biz.s.limits;
+  const score = Math.max(0, state.served * 100 + state.bussed * 40 + (clear ? 1000 : 0) - biz.drops * 300 - rest.colds * 300 - rest.walkouts * 50);
+  const p = biz.drops / L.drop + rest.colds / L.cold + rest.walkouts / L.walkout;
+  return { score, stars: clear ? (p <= 0.25 ? 3 : p <= 0.75 ? 2 : 1) : 0 };
+}
+let resultTimer = 0;
+function showResult(clear, title, msg, first = false) {
+  const { score, stars } = rating(clear), id = biz.s.id, old = best[id] || { stars: 0, score: 0 };
+  const record = clear && score > old.score;
+  if (clear) { best[id] = { stars: Math.max(old.stars, stars), score: Math.max(old.score, score) }; saveBest(); }
+  $('result-badge').textContent = clear ? ['🎉', '😊', '🎉', '🏆'][stars] : '💥';
   $('result-title').textContent = title;
   $('result-msg').innerHTML = msg;
-  $('result-stats').innerHTML = [['提供', state.served], ['下膳', state.bussed], ['来店', `${biz.arrived} 組`], ['帰宅', `${rest.walkouts} 人`], ['落とした', `${biz.drops} 回`], ['冷めた料理', `${rest.colds} 回`]]
-    .map(([k, v]) => `<div><b>${v}</b><span>${k}</span></div>`).join('');
+  $('result-ribbon').classList.toggle('hidden', !(clear && first)); $('result-ribbon').textContent = '初クリア!';
+  $('result-stars').classList.toggle('hidden', !clear);
+  $('result-stars').querySelectorAll('span').forEach((e) => e.classList.remove('on'));
+  $('result-pts').textContent = '0';
+  $('result-best').textContent = record && old.score ? `🎊 自己ベスト更新!(前回 ${old.score.toLocaleString()})` : clear && old.score ? `ベスト ${old.score.toLocaleString()}` : '';
+  $('result-stats').innerHTML = [['提供', state.served, ''], ['下膳', state.bussed, ''], ['来店', biz.arrived, ' 組'], ['帰宅', rest.walkouts, ' 人'], ['落とした', biz.drops, ' 回'], ['冷めた料理', rest.colds, ' 回']]
+    .map(([k, v, u]) => `<div><b data-v="${v}" data-u="${u}">0${u}</b><span>${k}</span></div>`).join('');
+  const panel = document.querySelector('#screen-result .panel'); panel.classList.remove('clear', 'over'); void panel.offsetWidth; panel.classList.add(clear ? 'clear' : 'over');
   const next = clear && stageIdx + 1 < STAGES.length;
   $('btn-next').classList.toggle('hidden', !next);
   $('btn-retry').classList.toggle('sub', next);
-  showScreen('result');
+  return { score, stars };
+}
+// 終わりの演出: 判子 → 少しして結果の画面(星を1つずつ、数を数え上げる)
+function finishGame(clear, title, msg, first = false) {
+  const { score, stars } = showResult(clear, title, msg, first), gid = state.gameId;
+  fx.clearFx();
+  if (clear) { fx.stamp('閉店!', 'good', `${biz.s.name}・お疲れさまでした`); playFanfare(); fx.confetti(120, 'sides'); }
+  else { fx.stamp('ゲームオーバー', 'bad'); [392, 330, 262, 196].forEach((f, i) => tone(f, 0.3, 'triangle', 0.14, 0.3 + i * 0.22)); }
+  clearTimeout(resultTimer);
+  resultTimer = setTimeout(() => {
+    if (gid !== state.gameId) return;
+    fx.clearFx(); showScreen('result');
+    if (clear) fx.confetti(180, 'top');
+    const st = $('result-stars').querySelectorAll('span');
+    for (let i = 0; i < stars; i++) setTimeout(() => { if (gid !== state.gameId) return; st[i].classList.add('on'); playStar(i); }, 350 + i * 380);
+    setTimeout(() => { fx.countUp($('result-pts'), score, 1100, (v) => v.toLocaleString()); }, 300);
+    for (const b of $('result-stats').querySelectorAll('b')) fx.countUp(b, +b.dataset.v, 800, (v) => `${v}${b.dataset.u}`);
+  }, clear ? 2300 : 1900);
 }
 $('btn-start').addEventListener('click', () => { initAudio(); showScreen('stage'); });
 $('btn-options').addEventListener('click', () => openSettings());
@@ -520,7 +595,7 @@ const settingsOpen = () => !$('settings').classList.contains('hidden');
 $('gear').addEventListener('click', () => openSettings());
 $('btn-close').addEventListener('click', closeSettings);
 $('btn-quit').addEventListener('click', () => { closeSettings(); toTitle(); });
-$('resetprog').addEventListener('click', () => { cleared = []; saveCleared(); $('resetprog').textContent = '消しました'; });
+$('resetprog').addEventListener('click', () => { cleared = []; saveCleared(); best = {}; saveBest(); $('resetprog').textContent = '消しました'; });
 window.addEventListener('keydown', (e) => {
   if (e.code !== 'Escape') return;
   if (settingsOpen()) closeSettings();
@@ -550,7 +625,7 @@ function updateItems(dt) {
       it.w = it.w0 + (it.mass - it.w0) * ease((state.t - it.addT) / WEIGHT_RAMP);
     }
     if (it.state === 'leaving') {
-      const k = (state.t - it.leaveT) / LEAVE_SEC;
+      const k = (state.t - it.leaveT) / (it.leaveSec ?? LEAVE_SEC);
       it.w = it.mass * (1 - ease(k));
       it.mesh.position.set(it.x, TRAY_TOP + ease(k) * 1.2, it.z);
       if (k >= 1) { it.state = 'gone'; it.mesh.parent.remove(it.mesh); }
@@ -562,18 +637,19 @@ function updateItems(dt) {
 // ゲームオーバー(皿を落とした以外: 冷めた料理・帰宅)
 function endGame(reason) {
   bgm.running = false; bgm.stop();
-  state.phase = 'over'; playBreak();
+  state.phase = 'over'; playBreak(); fx.shake(0.12, 0.5); fx.flash('#c2352b', true);
   const L = biz.s.limits;
   const why = reason === 'cold' ? `冷めた料理を ${L.cold} 回、お客さんに食べさせてしまいました。ペレットが冷めたら、キッチンで交換しましょう。`
     : `席が空かずに、${rest.walkouts} 人のお客さんが帰ってしまいました(${L.walkout} 人まで)。食べ終わったテーブルは、早めに片づけましょう。`;
-  showResult(false, 'ゲームオーバー', `${why}<br>営業の残り ${fmtLeft(biz.left)}`);
+  finishGame(false, 'ゲームオーバー', `${why}<br>営業の残り ${fmtLeft(biz.left)}`);
 }
 // 閉店まで、ゲームオーバーにならなかった
 function endClear() {
   bgm.running = false; bgm.stop();
-  state.phase = 'over'; playServe(); tone(1320, 0.3, 'sine', 0.15, 0.25);
-  if (!cleared.includes(biz.s.id)) { cleared.push(biz.s.id); saveCleared(); }
-  showResult(true, `${biz.s.name} クリア!`, `${fmtClock(biz.clock())} に閉店しました。お疲れさまでした。`);
+  state.phase = 'over';
+  const first = !cleared.includes(biz.s.id);
+  if (first) { cleared.push(biz.s.id); saveCleared(); }
+  finishGame(true, `${biz.s.name} クリア!`, `${fmtClock(biz.clock())} に閉店しました。お疲れさまでした。`, first);
 }
 
 // 落とした物の後始末: 料理は作り直し、割れた・汚れた物は洗い場へ(店の数は変わらない)
@@ -602,18 +678,20 @@ function startFalling(G) {
   }
   state.slideG = { x: G.x, z: G.z };
   const how = state.judge.over === 'instant' ? 'お盆が大きく傾いて' : '危険な傾きが2秒続いて';
+  fx.shake(0.18, 0.7); fx.flash('#c2352b', true);
+  if (!final) fx.banner('💥', 'ガシャーン!', `${how}、お皿を落とした(${biz.drops}/${biz.s.limits.drop})`, 'bad', 2.6);
   setTimeout(() => { if (gid === state.gameId && !state.broke) { state.broke = true; playBreak(); } }, 1500);
   setTimeout(() => {
     if (gid !== state.gameId) return;
     if (final) {
       state.phase = 'over';
-      showResult(false, 'ゲームオーバー', `${how}、お皿を落としました(${biz.drops} 回目。${biz.s.limits.drop} 回でゲームオーバー)。<br>営業の残り ${fmtLeft(biz.left)}`);
+      finishGame(false, 'ゲームオーバー', `${how}、お皿を落としました(${biz.drops} 回目。${biz.s.limits.drop} 回でゲームオーバー)。<br>営業の残り ${fmtLeft(biz.left)}`);
       return;
     }
     // 続ける: 落ちた物を片づけ、少しの間(立て直し)は傾きで落ちない
     for (const it of state.items) { it.mesh.parent && it.mesh.parent.remove(it.mesh); it.mark && it.mark.parent && it.mark.parent.remove(it.mark); }
-    state.items = []; state.judge = new Judge(); state.slideG = null; state.graceT = GRACE_SEC; state.phase = 'play';
-    alertMsg(`${how}、お皿を落としました(${biz.drops}/${biz.s.limits.drop})。料理は作り直しです`, 'bad');
+    state.items = []; state.judge = new Judge(lim()); state.slideG = null; state.graceT = GRACE_SEC; state.phase = 'play';
+    alertMsg(`${how}、お皿を落としました(${biz.drops}/${biz.s.limits.drop})。料理は作り直しです`, 'bad'); fx.floatText('料理は作り直し', '#ffb3a8');
   }, final ? 2600 : 2000);
 }
 const GRACE_SEC = 1.5; // 落としたあと、傾きで落ちない時間(秒)
@@ -621,33 +699,67 @@ const GRACE_SEC = 1.5; // 落としたあと、傾きで落ちない時間(秒)
 // ---- 突発イベント ----
 // ホールにいる(テーブルにいる、ホールを歩いている)ときだけ起きる
 const inHall = () => placeOf(run.mode === 'walk' ? run.to : run.at) === 'H';
+// 突発イベント
+//  put: お客さんが、テーブルの片づけ物を、まとめてお盆に載せてくる(鉄板を何枚も、など。急に重くなる)
+//  grab: お盆に載っている、自分のテーブルの料理を、全部いっぺんに取っていく(急に軽くなる)。
+//        自分の料理がなければ、ほかのテーブルの料理を1つ取る(作り直し)
+const W_EST = { p: MASS.plate, s: MASS.salad, c: MASS.cupEmpty };
+const GRAB_MAX = 15; // 「取る」で、急に変わる傾きの上限(°)
 function tryEvent(type) {
   if (!inHall()) return false;
-  if (type === 'put') { // お客さんが、空いた食器を勝手にお盆に載せてくる(汚れ物。洗い場へ)
-    if (trayCount() >= MAX_ITEMS) return false;
+  if (type === 'put') {
     const occ = rest.occupied(); if (!occ.length) return false;
-    const src = rest.tables.filter((t) => t.dirty.s > 0);
-    let spec, undo = () => {}, who;
-    if (src.length && Math.random() < 0.6) {
-      const tb = pick(src), n = Math.min(2, tb.dirty.s); who = tb.id;
-      rest.takeDirty(tb.id, 0, 0, n); undo = () => { tb.dirty.s += n; };
-      spec = { kind: 'salad', n, dirty: true };
-    } else { who = pick(occ).id; spec = { kind: 'cupEmpty', dirty: true }; }
-    if (!spawnItem({ ...spec, stray: true }, { markSec: 0.5, color: 0x8a3cc8 })) { undo(); return false; }
-    alertMsg(`T${who} のお客さんが、空いた${spec.kind === 'salad' ? 'サラダ皿' : 'コップ'}を勝手にお盆に載せてきた!`);
+    const weight = (t) => t.dirty.p * W_EST.p + t.dirty.s * W_EST.s + t.dirty.c * W_EST.c;
+    const src = rest.tables.filter((t) => t.dirty.p >= 2 || (t.dirty.p >= 1 && rest.dirtyOf(t) >= 3) || rest.dirtyOf(t) >= 4).sort((a, b) => weight(b) - weight(a));
+    if (!src.length) return false;
+    const tb = src[0], room = MAX_ITEMS - trayCount();
+    const parts = [];
+    if (tb.dirty.p) parts.push(['plates', Math.min(4, tb.dirty.p)]);
+    if (tb.dirty.s) parts.push(['salad', Math.min(MAX_STACK + 3, tb.dirty.s)]);
+    for (let k = 0; k < Math.min(2, tb.dirty.c); k++) parts.push(['cupEmpty', 1]);
+    if (room < Math.min(2, parts.length)) return false;
+    const got = { plates: 0, salad: 0, cupEmpty: 0 };
+    for (const [kind, n] of parts.slice(0, room)) {
+      const take = kind === 'plates' ? [n, 0, 0] : kind === 'salad' ? [0, 0, n] : [0, 1, 0];
+      rest.takeDirty(tb.id, ...take);
+      if (spawnItem({ kind, n, dirty: true, stray: true }, { markSec: 0.4, color: 0x8a3cc8 })) got[kind] += n;
+      else { tb.dirty.p += take[0]; tb.dirty.c += take[1]; tb.dirty.s += take[2]; }
+    }
+    const what = [got.plates && `鉄板${got.plates}枚`, got.salad && `サラダ皿${got.salad}枚`, got.cupEmpty && `コップ${got.cupEmpty}つ`].filter(Boolean);
+    if (!what.length) return false;
+    const who = tb.phase === 'empty' ? `通りがかりのお客さんが、${tableName(tb.id)} の` : `${tableName(tb.id)} のお客さんが、`;
+    fx.banner('📦', 'ドサッ! 突発イベント', `${who}${what.join('と')}を、まとめてお盆に載せてきた!`, 'event'); fx.flash('#a040e0'); fx.shake(0.06, 0.35); playThud();
+    fx.floatText(`+${what.join(' +')}`, '#e8c2ff', 0.5, 0.6, 24);
     return true;
   }
-  // お客さんが、お盆から料理・飲み物を勝手に取っていく(ほかのテーブルの物なら、作り直し)
   const cand = landed().filter((i) => i.table && !i.cold && !i.swap);
+  if (!cand.length) return false;
+  // 自分のテーブルの料理が載っている: 全部いっぺんに取る(多いテーブルほど選ばれやすい)
+  const byT = {};
+  for (const it of cand) if (rest.byId(it.table).phase === 'wait') (byT[it.table] ||= []).push(it);
+  const own = Object.entries(byT).sort((a, b) => b[1].length - a[1].length);
+  if (own.length && (own[0][1].length >= 2 || Math.random() < 0.5)) {
+    const [tid, all] = own[0];
+    // いっぺんに抜ける重さで、傾きが急に変わりすぎない分だけ(支えきれる範囲。最大 GRAB_MAX°)
+    const its = []; let dx = 0, dz = 0;
+    for (const it of all) { const nx = dx + X0 * it.w * it.x, nz = dz + X0 * it.w * it.z; if (its.length && Math.hypot(nx, nz) > GRAB_MAX) continue; its.push(it); dx = nx; dz = nz; }
+    if (Math.hypot(dx, dz) > GRAB_MAX) return false;
+    for (const it of its) leave(it, () => { rest.serve(+tid); state.served++; }, 0.25); // ほぼ一瞬で、重さが抜ける
+    const meals = its.filter((i) => i.kind === 'meal').length, cups = its.length - meals;
+    const took = [meals && `料理${meals}皿`, cups && `飲み物${cups}杯`].filter(Boolean);
+    fx.banner('🙌', 'サッ! 突発イベント', `${tableName(+tid)} のお客さんが、待ちきれずに${took.join('と')}を${its.length > 1 ? '、いっぺんに' : ''}お盆から取っていった!`, 'event'); fx.flash('#a040e0'); playSwoosh();
+    fx.floatText(`−${took.join(' −')}`, '#ffe08a', 0.5, 0.6, 24);
+    return true;
+  }
   const takers = rest.tables.filter((t) => t.phase === 'wait' || t.phase === 'eat');
-  if (!cand.length || !takers.length) return false;
-  const it = pick(cand), tb = pick(takers), what = it.kind === 'meal' ? '料理' : '飲み物';
+  if (!takers.length) return false;
+  const it = pick(cand), tb = pick(takers.filter((t) => t.id !== it.table).length ? takers.filter((t) => t.id !== it.table) : takers), what = it.kind === 'meal' ? '料理' : '飲み物';
   if (tb.id === it.table) {
     leave(it, () => { rest.serve(tb.id); state.served++; });
-    alertMsg(`T${tb.id} のお客さんが、待ちきれずに自分の${what}をお盆から取っていった!`);
+    fx.banner('🙌', 'サッ! 突発イベント', `${tableName(tb.id)} のお客さんが、待ちきれずに自分の${what}をお盆から取っていった!`, 'event'); fx.flash('#a040e0'); playSwoosh(); fx.floatText(`−${what}`, '#ffe08a');
   } else {
     leave(it, () => { if (it.kind === 'meal') tb.dirty.p++; else tb.dirty.c++; rest.requeue(it.table); });
-    alertMsg(`T${tb.id} のお客さんが、T${it.table} の${what}を勝手に取っていった!(作り直し)`);
+    fx.banner('😱', '取られた! 突発イベント', `${tableName(tb.id)} のお客さんが、${tableName(it.table)} の${what}を勝手に取っていった!(作り直し)`, 'event'); fx.flash('#a040e0'); playSwoosh(); fx.floatText(`−${what}(作り直し)`, '#ff9a8a');
   }
   return true;
 }
@@ -694,6 +806,7 @@ function frame(now) {
   // 落下中の物
   if (state.phase === 'falling' || state.phase === 'over') updateFalling(dt);
 
+  const sh = fx.shakeOffset(); camera.position.set(sh.x, 3.6 + sh.y, 3.9);
   renderer.render(scene, camera);
   drawHud(R, G);
   drawTray(now);
@@ -724,13 +837,18 @@ function step(dt) {
     else {
       state.t += dt;
       for (const p of biz.update(dt, rest)) {
-        if (p === 'business') alertMsg('営業中: お客さんが増えてきました', 'info');
-        else if (p === 'closing') alertMsg('ラストオーダー! もう新しいお客さんは来ません', 'info');
+        if (p === 'business') { fx.banner('🍽️', '営業中', 'お客さんが増えてきました', 'info', 2); playChime(); }
+        else if (p === 'closing') { fx.banner('🔔', 'ラストオーダー!', 'もう新しいお客さんは来ません。残りを出しきろう', 'bad', 2.6); fx.flash('#c2352b'); [988, 784, 988, 784].forEach((f, i) => tone(f, 0.16, 'square', 0.07, i * 0.18)); }
+      }
+      if (inPeak() !== !!state.peakOn) { // 混む時間の始まりと終わり
+        state.peakOn = inPeak();
+        if (state.peakOn) { fx.banner('🔥', '混雑タイム!', 'お客さんが次々にやって来る', 'peak', 2.4); fx.flash('#f0a830'); [523, 587, 659, 784, 880].forEach((f, i) => tone(f, 0.12, 'square', 0.06, i * 0.07)); }
+        else if (biz.phase === 'business') { fx.banner('😮‍💨', 'ピークを越えた', 'もうひと息!', 'info', 1.8); }
       }
       rest.update(dt); updateRun(dt); updateItems(dt);
       const ev = biz.dueEvent(); if (ev && tryEvent(ev)) biz.fired();
       const evs = rest.log.splice(0); view.guests(evs, rest);
-      for (const e of evs) if (e.type === 'walkout') alertMsg(`席が空かず、${e.n} 人のお客さんが帰ってしまいました(帰宅 ${rest.walkouts}/${biz.s.limits.walkout} 人)`, 'bad');
+      for (const e of evs) if (e.type === 'walkout' && biz.overReason(rest) !== 'walkout') { fx.banner('😤', `${e.n}人のお客さんが帰ってしまった`, `席が空かずに帰宅 ${rest.walkouts}/${biz.s.limits.walkout} 人。食べ終わった席は早めに片づけよう`, 'bad'); fx.flash('#c2352b'); playBuzz(); }
     }
   }
   R = loadAngle(state.items.filter((i) => i.state === 'landed' || i.state === 'leaving'));
@@ -747,7 +865,7 @@ function step(dt) {
     else if (biz.phase === 'closed') endClear();
     if (!frozen) { // 難しさの目安: 荷重による傾き |R| の記録
       const m = mag(R), st = state.rStat;
-      st.n++; st.sum += m; if (m > st.max) st.max = m; if (m >= DANGER_MIN) st.over13 += dt; if (m >= DEAD) st.over20 += dt;
+      st.n++; st.sum += m; if (m > st.max) st.max = m; if (m >= DANGER_MIN) st.over13 += dt; if (m >= DEAD) st.over20 += dt; // 記録は、ふだんの閾値で
     }
   }
   return { R, G };
@@ -768,19 +886,14 @@ window.__sim = (sec, dt = 1 / 30) => {
 // ---------- 画面の表示(2D) ----------
 function drawHud(R, G) {
   const m = mag(G);
-  const L = biz.s.limits;
-  const tm = `${fmtClock(biz.clock())} ${PHASE_LABEL[biz.phase]}・残り ${fmtLeft(biz.left)}`;
-  if ($('time').textContent !== tm) $('time').textContent = tm;
-  $('time').classList.toggle('last', biz.left <= 30);
-  const cnt = (n, lim, u = '') => `<b class="${n >= lim - 1 ? 'near' : ''}">${n}/${lim}${u}</b>`;
-  const sv = `落とした ${cnt(biz.drops, L.drop)} ・ 冷め ${cnt(rest.colds, L.cold)} ・ 帰宅 ${cnt(rest.walkouts, L.walkout, '人')}<br><small>提供 ${state.served} ・ 下膳 ${state.bussed} ・ 待ち ${rest.lobby.length} 組</small>`;
-  if ($('served').innerHTML !== sv) $('served').innerHTML = sv;
+  drawStatus();
   $('alert').classList.toggle('hidden', performance.now() - alertT > 3500);
   drawDest();
   $('pxv').textContent = `${state.P.x.toFixed(1)}°`; $('pzv').textContent = `${state.P.z.toFixed(1)}°`;
   const fill2 = $('barfill2');
-  fill2.style.width = `${Math.min(100, (m / DEAD) * 100)}%`;
-  fill2.style.background = m >= DEAD ? 'var(--ng)' : m >= DANGER_MIN ? 'var(--warn)' : 'var(--ok)';
+  const Lt = lim();
+  fill2.style.width = `${Math.min(100, (m / Lt.dead) * 100)}%`;
+  fill2.style.background = m >= Lt.dead ? 'var(--ng)' : m >= Lt.danger ? 'var(--warn)' : 'var(--ok)';
   $('gtext').textContent = `傾き ${m.toFixed(1)}°`;
   $('dtext').textContent = state.judge.dangerT > 0 ? `危険! ${(DANGER_SEC - state.judge.dangerT).toFixed(1)} 秒` : '';
   $('hudbar').classList.toggle('danger', state.judge.dangerT > 0);
@@ -789,18 +902,56 @@ function drawHud(R, G) {
     `危険域の時間 ${state.judge.dangerT.toFixed(1)} / ${DANGER_SEC} 秒<br>` +
     `荷重による傾き R = (${R.x.toFixed(1)}°, ${R.z.toFixed(1)}°)`;
 
-  // 目標ゲージ: 赤 = R(合わせる位置)、青 = P(いまの板)。輪は R を中心にした 13° と 20°
+  // 目標ゲージ: 赤 = R(合わせる位置)、青 = P(いまの板)。輪は R を中心にした、危険域と即ゲームオーバーの角度(ふだんは 13° と 20°)
   if (settings.showGauge) drawGauge(R);
   if (settings.showMap) drawTrayMap();
   if (settings.showRmap) drawRestaurantMap();
 }
+// 左上: 営業の状況(店の時刻・営業の段階・1日の進み具合・失敗の残り・提供の数)
+const hudPrev = { key: '', drops: 0, colds: 0, walk: 0, served: 0, bussed: 0, wait: 0 };
+const setText = (el, v) => { if (el.textContent !== v) el.textContent = v; };
+const replay = (el, cls) => { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); };
+const inPeak = () => { const s = biz.s, k = (biz.t - s.open) / s.business; return biz.phase === 'business' && k >= s.peak[0] && k < s.peak[1]; };
+function lifeRow(id, n, lim) {
+  const el = $(id), box = el.querySelector('.pips');
+  if (box.childElementCount !== lim) box.innerHTML = '<i></i>'.repeat(lim);
+  [...box.children].forEach((p, i) => p.classList.toggle('on', i < n));
+  el.classList.toggle('near', n > 0 && n >= lim - Math.max(1, Math.round(lim / 4)));
+}
+function drawStatus() {
+  const s = biz.s, L = s.limits;
+  if (hudPrev.key !== `${s.id}/${state.gameId}`) { // ステージが変わった: 名前と、1日の帯の割合
+    hudPrev.key = `${s.id}/${state.gameId}`; Object.assign(hudPrev, { drops: 0, colds: 0, walk: 0, served: 0, bussed: 0, wait: 0 });
+    setText($('st-no'), `STAGE ${s.id}${s.tutorial ? '・練習' : ''}`); setText($('st-name'), s.name);
+    const segs = document.querySelectorAll('#st-day .sg'), tot = biz.total;
+    [s.open, s.business, s.closing].forEach((v, i) => { segs[i].style.width = `${(v / tot) * 100}%`; });
+    $('st-peak').style.left = `${s.peak[0] * 100}%`; $('st-peak').style.width = `${(s.peak[1] - s.peak[0]) * 100}%`;
+  }
+  const min = biz.clock(), peak = inPeak();
+  setText($('st-time'), fmtClock(min)); setText($('st-left'), fmtLeft(biz.left));
+  setText($('st-icon'), min < 15 * 60 ? '☀️' : min < 17 * 60 ? '🌤️' : min < 18.5 * 60 ? '🌇' : '🌙');
+  const ph = $('st-phase'), cls = peak ? 'peak' : biz.phase;
+  if (ph.className !== cls) { ph.className = cls; ph.textContent = peak ? '🔥 混雑タイム' : PHASE_LABEL[biz.phase]; }
+  $('status').classList.toggle('last', biz.left <= 30 && biz.phase !== 'closed');
+  $('st-now').style.width = `${Math.min(100, (biz.t / biz.total) * 100)}%`;
+  lifeRow('lv-drop', biz.drops, L.drop); lifeRow('lv-cold', rest.colds, L.cold); lifeRow('lv-walk', Math.min(rest.walkouts, L.walkout), L.walkout);
+  // 増えたら、揺らす・弾ませる
+  if (biz.drops > hudPrev.drops) replay($('lv-drop'), 'hit');
+  if (rest.colds > hudPrev.colds) { replay($('lv-cold'), 'hit'); if (state.phase === 'play') { fx.banner('🧊', '冷めた料理を出してしまった…', `冷め ${rest.colds}/${L.cold} 回。ペレットが冷めたら、早めにキッチンで交換しよう`, 'bad'); fx.flash('#3fa8e8'); playBuzz(); } }
+  if (rest.walkouts > hudPrev.walk) replay($('lv-walk'), 'hit');
+  const chip = (id, v, prev) => { const b = $(id).querySelector('b'); setText(b, String(v)); if (v > prev) replay($(id), 'bump'); };
+  chip('sc-served', state.served, hudPrev.served); chip('sc-bussed', state.bussed, hudPrev.bussed);
+  const wait = rest.lobby.length; chip('sc-wait', wait, hudPrev.wait); $('sc-wait').classList.toggle('alert', wait > 0);
+  Object.assign(hudPrev, { drops: biz.drops, colds: rest.colds, walk: rest.walkouts, served: state.served, bussed: state.bussed, wait });
+}
+
 function drawGauge(R) {
   const lv = $('level').getContext('2d'), c = 240;
   const s = 480 / 72; // キャンバスは 480px。±36° を表示
   lv.clearRect(0, 0, 480, 480);
   lv.strokeStyle = '#ddd'; lv.lineWidth = 1; lv.beginPath(); lv.moveTo(c, 0); lv.lineTo(c, 480); lv.moveTo(0, c); lv.lineTo(480, c); lv.stroke();
   const rx = c + R.x * s, rz = c + R.z * s;
-  [[DEAD, '#c2352b'], [DANGER_MIN, '#e29a1b']].forEach(([deg, col]) => { lv.strokeStyle = col; lv.lineWidth = 3; lv.beginPath(); lv.arc(rx, rz, deg * s, 0, Math.PI * 2); lv.stroke(); });
+  [[lim().dead, '#c2352b'], [lim().danger, '#e29a1b']].forEach(([deg, col]) => { lv.strokeStyle = col; lv.lineWidth = 3; lv.beginPath(); lv.arc(rx, rz, deg * s, 0, Math.PI * 2); lv.stroke(); });
   lv.fillStyle = '#d33'; lv.beginPath(); lv.arc(rx, rz, 9, 0, Math.PI * 2); lv.fill();
   lv.fillStyle = '#26c'; lv.beginPath(); lv.arc(c + state.P.x * s, c + state.P.z * s, 9, 0, Math.PI * 2); lv.fill();
   lv.fillStyle = '#888'; lv.font = '32px sans-serif'; lv.fillText('右', 440, c - 10); lv.fillText('左', 6, c - 10); lv.fillText('奥', c + 10, 34); lv.fillText('手前', c + 10, 470);
@@ -824,7 +975,7 @@ function drawTrayMap() {
       mp.fillStyle = '#2a2a2e'; mp.strokeStyle = it.cold ? '#3fc4e8' : '#a5541f'; mp.lineWidth = 5; mp.beginPath(); mp.ellipse(x, y, 40, 30, 0, 0, Math.PI * 2); mp.fill(); mp.stroke();
       mp.fillStyle = '#7b3b1e'; mp.beginPath(); mp.ellipse(x - 8, y, 18, 13, 0, 0, Math.PI * 2); mp.fill();
       mp.fillStyle = it.cold ? '#5a5755' : '#ff6a1a'; mp.beginPath(); mp.arc(x + 20, y - 6, 8, 0, Math.PI * 2); mp.fill();
-      mp.fillStyle = '#222'; mp.font = 'bold 24px sans-serif'; mp.textAlign = 'center'; mp.fillText(`T${it.table}${it.cold ? ' 冷' : ''}`, x, y + 56); mp.textAlign = 'start';
+      mp.fillStyle = '#222'; mp.font = 'bold 24px sans-serif'; mp.textAlign = 'center'; mp.fillText(`${tableName(it.table)}${it.cold ? ' 冷' : ''}`, x, y + 56); mp.textAlign = 'start';
     } else if (it.kind === 'plates') {
       mp.fillStyle = it.dirty ? '#6b5a44' : '#3a3a3e'; mp.strokeStyle = '#a5541f'; mp.lineWidth = 4; mp.beginPath(); mp.ellipse(x, y, 38, 28, 0, 0, Math.PI * 2); mp.fill(); mp.stroke();
       mp.fillStyle = '#fff'; mp.font = 'bold 26px sans-serif'; mp.textAlign = 'center'; mp.fillText(`×${it.n}`, x, y + 9); mp.textAlign = 'start';
@@ -838,58 +989,94 @@ function drawTrayMap() {
     } else {
       mp.fillStyle = it.kind === 'cupWater' ? '#3b8fd6' : '#fff'; mp.strokeStyle = '#555'; mp.lineWidth = 3;
       mp.beginPath(); mp.arc(x, y, 18, 0, Math.PI * 2); mp.fill(); mp.stroke();
-      if (it.table) { mp.fillStyle = '#222'; mp.font = 'bold 24px sans-serif'; mp.textAlign = 'center'; mp.fillText(`T${it.table}`, x, y + 40); mp.textAlign = 'start'; }
+      if (it.table) { mp.fillStyle = '#222'; mp.font = 'bold 24px sans-serif'; mp.textAlign = 'center'; mp.fillText(tableName(it.table), x, y + 40); mp.textAlign = 'start'; }
     }
   }
 }
 
-// 店内の地図(右上): 自分の位置、行き先、各テーブルの状態
+// 店内の地図(右上): 自分の位置と道のり、行き先、各テーブルの状態(色・お客さん・片づけ物)
+const MAPV = { x0: -14.6, x1: 16.6, z0: -11.6, z1: 14.9 }; // 地図に出す範囲(m)
+const TCOL = { empty: '#ece4d3', think: '#d7ecc9', salad: '#7ccf5a', wait: '#f4b740', eat: '#9a6a44', cold: '#5fc6ea' };
+function rrect(g, x, y, w, h, r) { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); }
 function drawRestaurantMap() {
-  const cv = $('rmap'), g = cv.getContext('2d'), sc = cv.width / (ROOM.x1 - ROOM.x0);
-  const X = (x) => (x - ROOM.x0) * sc, Z = (z) => (z - ROOM.z0) * sc;
-  g.clearRect(0, 0, cv.width, cv.height);
-  g.fillStyle = '#f6efdc'; g.fillRect(0, 0, cv.width, cv.height);
-  const zr = (c, z) => { g.fillStyle = c; g.fillRect(X(z.x0), Z(z.z0), (z.x1 - z.x0) * sc, (z.z1 - z.z0) * sc); };
-  zr('#f0d36a99', ZONES.kitchen); zr('#7fc0e499', ZONES.wash); zr('#c9835a55', ZONES.hall);
-  g.fillStyle = '#7a5a3a'; g.fillRect(X(-13), Z(-8), 9 * sc, 1.2 * sc); g.fillRect(X(-2), Z(-8), 9 * sc, 1.2 * sc); // カウンター
-  g.fillStyle = '#a8d49a'; g.strokeStyle = '#3f7d36'; g.lineWidth = 1.5; // サラダバー(明るい緑に、濃い字)
-  g.fillRect(X(SALAD.x - SALAD.w / 2), Z(SALAD.z - SALAD.d / 2), SALAD.w * sc, SALAD.d * sc); g.strokeRect(X(SALAD.x - SALAD.w / 2), Z(SALAD.z - SALAD.d / 2), SALAD.w * sc, SALAD.d * sc);
-  g.fillStyle = '#b8412e'; g.fillRect(X(-1.7), Z(13.4), 3.4 * sc, 0.6 * sc); // 入口
-  // 店の外(入口の右)で待っている人: 地図の下の端に点で並べる
+  const cv = $('rmap'), dpr = Math.min(2, window.devicePixelRatio || 1), cw = cv.clientWidth || 314;
+  const W = Math.round(cw * dpr), H = Math.round(W * (MAPV.z1 - MAPV.z0) / (MAPV.x1 - MAPV.x0));
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  const g = cv.getContext('2d'), sc = W / (MAPV.x1 - MAPV.x0), ui = W / 314; // ui: 文字の大きさの倍率
+  const X = (x) => (x - MAPV.x0) * sc, Z = (z) => (z - MAPV.z0) * sc, F = (px, w = 800) => `${w} ${px * ui}px "Hiragino Maru Gothic ProN", sans-serif`;
+  const pulse = Math.abs(Math.sin(state.t * 4));
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H); g.textAlign = 'center'; g.textBaseline = 'middle';
+  // 床と壁
+  g.fillStyle = '#4a3624'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#f7efdd'; rrect(g, X(-14), Z(-11.2), 30 * sc, 24.6 * sc, 6 * ui); g.fill();
+  g.strokeStyle = '#ecdfc4'; g.lineWidth = 1;
+  for (let x = -14; x <= 16; x += 2) { g.beginPath(); g.moveTo(X(x), Z(-6.6)); g.lineTo(X(x), Z(13.4)); g.stroke(); }
+  for (let z = -6; z <= 13.4; z += 2) { g.beginPath(); g.moveTo(X(-14), Z(z)); g.lineTo(X(16), Z(z)); g.stroke(); }
+  // キッチンと洗い場(奥)
+  g.fillStyle = '#fbe3a0'; g.fillRect(X(-14), Z(-11.2), 11 * sc, 4.4 * sc);
+  g.fillStyle = '#c4e3f3'; g.fillRect(X(-3), Z(-11.2), 12 * sc, 4.4 * sc);
+  g.fillStyle = '#7a5a3a'; rrect(g, X(-13), Z(-8), 9 * sc, 1.2 * sc, 2 * ui); g.fill(); rrect(g, X(-2), Z(-8), 9 * sc, 1.2 * sc, 2 * ui); g.fill();
+  g.fillStyle = '#6a4a1a'; g.font = F(11); g.fillText('🍳 キッチン', X(-8.5), Z(-9.7)); g.fillStyle = '#1f4a6a'; g.fillText('🧽 洗い場', X(2.5), Z(-9.7));
+  // サラダバー・窓ぎわのカウンター・レジ・入口
+  g.fillStyle = rest.bar < 4 ? `rgba(124,207,90,${0.55 + 0.45 * pulse})` : '#a8d49a'; rrect(g, X(SALAD.x - SALAD.w / 2), Z(SALAD.z - SALAD.d / 2), SALAD.w * sc, SALAD.d * sc, 2 * ui); g.fill();
+  g.fillStyle = '#1f4a1a'; g.font = F(8.5); g.fillText(`🥗 サラダ ${rest.bar}`, X(SALAD.x), Z(SALAD.z));
+  g.fillStyle = '#9a6a44'; rrect(g, X(3.3), Z(BAR_SEAT.counterZ - BAR_SEAT.counterD / 2), 8.6 * sc, BAR_SEAT.counterD * sc, 2 * ui); g.fill();
+  g.fillStyle = '#5a3f28'; rrect(g, X(13.6), Z(11.4), 2.6 * sc, 1.4 * sc, 2 * ui); g.fill(); g.fillStyle = '#fff'; g.font = F(7); g.fillText('レジ', X(14.9), Z(12.1));
+  g.fillStyle = '#c8501e'; g.fillRect(X(-1.7), Z(13.1), 3.4 * sc, 0.9 * sc); g.fillStyle = '#fff'; g.font = F(7.5); g.fillText('入口', X(0), Z(13.55));
+  // 店の外で待っている人(入口の右)
   const waitN = rest.lobbyPeople();
-  for (let i = 0; i < Math.min(waitN, 16); i++) { g.fillStyle = '#b8412e'; g.beginPath(); g.arc(X(2.4 + i * 1.0), Z(13.7), 0.4 * sc, 0, Math.PI * 2); g.fill(); }
-  if (rest.lobby.length) { g.fillStyle = '#b8412e'; g.font = `bold ${1.4 * sc}px sans-serif`; g.textAlign = 'left'; g.fillText(`外で待ち ${rest.lobby.length}組`, X(2.2), Z(12.6)); }
-  // 歩いているお客さん(入ってくる人・帰る人)
-  g.fillStyle = '#7a4fb0';
-  for (const w of view.walkers) if (w.m.visible && w.m.position.z < ROOM.z1) { g.beginPath(); g.arc(X(w.m.position.x), Z(w.m.position.z), 0.4 * sc, 0, Math.PI * 2); g.fill(); }
-  g.fillStyle = '#555'; g.font = `bold ${1.9 * sc}px sans-serif`; g.textAlign = 'center';
-  g.fillText('キッチン', X(-11), Z(-11)); g.fillText('洗い場', X(3), Z(-11));
-  g.textAlign = 'center'; g.fillStyle = '#1f4a1a'; g.font = `bold ${1.3 * sc}px sans-serif`; g.fillText(`サラダ ${rest.bar}`, X(SALAD.x), Z(SALAD.z) + 0.45 * sc);
+  for (let i = 0; i < Math.min(waitN, 12); i++) { g.fillStyle = '#ff8a5c'; g.beginPath(); g.arc(X(2.6 + i * 1.0), Z(14.15), 0.42 * sc, 0, Math.PI * 2); g.fill(); }
+  if (rest.lobby.length) { g.fillStyle = '#ffd0b8'; g.font = F(8.5); g.textAlign = 'left'; g.fillText(`外で待ち ${rest.lobby.length}組`, X(2.2 + Math.min(waitN, 12) * 1.0), Z(14.15)); g.textAlign = 'center'; }
+  // 歩いているお客さん
+  for (const w of view.walkers) if (w.m.visible && w.m.position.z < 15) { g.fillStyle = w.sad ? '#8a8a8a' : '#a46ad8'; g.beginPath(); g.arc(X(w.m.position.x), Z(w.m.position.z), 0.42 * sc, 0, Math.PI * 2); g.fill(); }
+  // 道のり(点線)と、このあと回る場所
+  const route = [[walker.x, walker.z], ...walker.pts];
+  if (route.length > 1) {
+    g.strokeStyle = '#2266cc'; g.lineWidth = 2.2 * ui; g.setLineDash([4 * ui, 4 * ui]); g.lineDashOffset = -state.t * 20 * ui;
+    g.beginPath(); route.forEach(([x, z], i) => (i ? g.lineTo(X(x), Z(z)) : g.moveTo(X(x), Z(z)))); g.stroke(); g.setLineDash([]);
+  }
+  const legs = run.mode === 'walk' && run.legs ? run.legs : [];
+  legs.forEach((id, i) => { const n = NODES[STOPS[id].node]; g.fillStyle = '#2266ccbb'; g.beginPath(); g.arc(X(n[0]), Z(n[1]), 1.0 * sc, 0, Math.PI * 2); g.fill(); g.fillStyle = '#fff'; g.font = F(8); g.fillText(String(i + 2), X(n[0]), Z(n[1]) + 0.5 * ui); });
+  // テーブル
   const carriedTables = new Set(state.items.filter((i) => i.table && !i.cold).map((i) => i.table));
   const target = run.mode === 'walk' ? run.to : null;
   for (const t of TABLES) {
-    const tb = rest.byId(t.id), carried = carriedTables.has(t.id), isTarget = target === 't' + t.id;
-    g.fillStyle = carried ? '#e0a23a' : tb.phase === 'wait' ? '#f3d9a0' : tb.phase === 'empty' ? '#e6dccb' : '#b98552'; g.strokeStyle = isTarget ? '#c2352b' : '#6f4a2a'; g.lineWidth = isTarget ? 3 : 1;
-    g.fillRect(X(t.x) - 2.2 * sc, Z(t.z) - 1.3 * sc, 4.4 * sc, 2.6 * sc); g.strokeRect(X(t.x) - 2.2 * sc, Z(t.z) - 1.3 * sc, 4.4 * sc, 2.6 * sc);
-    g.fillStyle = '#2b2118'; g.font = `bold ${2.4 * sc}px sans-serif`; g.fillText(String(t.id), X(t.x), Z(t.z) + 0.85 * sc);
-    const dirty = rest.dirtyOf(tb);
-    if (dirty > 0) { g.fillStyle = '#c2352b'; g.beginPath(); g.arc(X(t.x) + 2.0 * sc, Z(t.z) - 1.1 * sc, 1.1 * sc, 0, Math.PI * 2); g.fill(); g.fillStyle = '#fff'; g.font = `bold ${1.5 * sc}px sans-serif`; g.fillText(String(dirty), X(t.x) + 2.0 * sc, Z(t.z) - 0.6 * sc); }
-    const sig = tb.phase === 'eat' && tb.cold || tb.phase === 'swap' ? '#3fc4e8' : tb.phase === 'salad' ? '#6ad04a' : null; // 冷めた = 水色、サラダ皿待ち = 緑
-    if (sig) { g.fillStyle = sig; g.beginPath(); g.arc(X(t.x) - 1.9 * sc, Z(t.z) - 1.0 * sc, 1.0 * sc, 0, Math.PI * 2); g.fill(); }
+    const tb = rest.byId(t.id), bar = t.kind === 'counter', dirty = rest.dirtyOf(tb);
+    const st = (tb.phase === 'eat' && tb.cold) || tb.phase === 'swap' ? 'cold' : tb.phase;
+    const hw = bar ? 0.62 : 0.85, hl = bar ? 0.5 : t.len / 2;
+    const x = X(t.x), z = Z(t.z);
+    if (!bar) { g.fillStyle = '#c9a77c'; for (const sx of [-1, 1]) { rrect(g, X(t.x + sx * 1.58) - 0.28 * sc, z - hl * sc, 0.56 * sc, 2 * hl * sc, 2 * ui); g.fill(); } } // 長椅子
+    else { g.fillStyle = '#c9a77c'; g.beginPath(); g.arc(x, Z(BAR_SEAT.z), 0.42 * sc, 0, Math.PI * 2); g.fill(); } // 丸椅子
+    if (carriedTables.has(t.id)) { g.save(); g.shadowColor = '#ff9d00'; g.shadowBlur = 10 * ui; g.strokeStyle = '#ff9d00'; g.lineWidth = 3 * ui; rrect(g, x - (hw + 0.35) * sc, z - (hl + 0.35) * sc, 2 * (hw + 0.35) * sc, 2 * (hl + 0.35) * sc, 4 * ui); g.stroke(); g.restore(); }
+    g.fillStyle = st === 'wait' ? `rgb(244,${170 + 30 * pulse},${50 + 30 * pulse})` : TCOL[st] || TCOL.think;
+    g.strokeStyle = '#6f4a2a'; g.lineWidth = 1.2 * ui; rrect(g, x - hw * sc, z - hl * sc, 2 * hw * sc, 2 * hl * sc, 3 * ui); g.fill(); g.stroke();
+    // お客さん(座っている人数)
+    if (tb.phase !== 'empty' && tb.size) {
+      g.fillStyle = '#3b2a1c';
+      if (bar) { g.beginPath(); g.arc(x, Z(BAR_SEAT.z), 0.3 * sc, 0, Math.PI * 2); g.fill(); }
+      else {
+        const per = Math.ceil(tb.size / 2);
+        for (let k = 0; k < tb.size; k++) { const side = k % 2 ? 1 : -1, j = k >> 1, zz = t.z + (per === 1 ? 0 : (j / (per - 1) - 0.5) * (t.len - 0.9)); g.beginPath(); g.arc(X(t.x + side * 1.58), Z(zz), 0.32 * sc, 0, Math.PI * 2); g.fill(); }
+      }
+    }
+    // 名前と、料理の届いた数
+    g.fillStyle = st === 'eat' ? '#fff' : '#2b2118'; g.font = F(bar ? 7.5 : 10);
+    g.fillText(bar ? t.name : String(t.id), x, z - (bar ? 0 : 0.35 * sc));
+    if (!bar && st === 'wait') { const os = rest.ordersOf(tb), sv = os.filter((o) => o.state === 'served').length; g.font = F(7); g.fillText(`${sv}/${os.length}`, x, z + 0.65 * sc); }
+    else if (!bar && st === 'cold') { g.font = F(9); g.fillText('🧊', x, z + 0.7 * sc); }
+    // 片づけ物(赤い丸に数)
+    if (dirty > 0) { const bx = x + hw * sc, bz = z - hl * sc, r = (bar ? 0.62 : 0.85) * sc; g.fillStyle = '#d8382c'; g.beginPath(); g.arc(bx, bz, r, 0, Math.PI * 2); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 1.2 * ui; g.stroke(); g.fillStyle = '#fff'; g.font = F(bar ? 6.5 : 8); g.fillText(String(dirty), bx, bz + 0.3 * ui); }
+    if (target === 't' + t.id) { g.strokeStyle = `rgba(216,56,44,${0.35 + 0.65 * pulse})`; g.lineWidth = 3 * ui; g.beginPath(); g.arc(x, z, (Math.max(hw, hl) + 0.9 + pulse * 0.4) * sc, 0, Math.PI * 2); g.stroke(); }
   }
-  g.fillStyle = '#2b2118'; g.font = `bold ${1.5 * sc}px sans-serif`;
-  g.fillText(`料理${rest.readyCount()} 器具${rest.cookDirty}`, X(-8.5), Z(-4.2)); g.fillText(`洗済 鉄${rest.wash.clean} 器${rest.wash.cleanK} サ${rest.wash.cleanS}`, X(3), Z(-4.2));
-  // 行き先(点滅)
-  const dest = run.mode === 'walk' ? run.to : null;
-  if (dest) {
-    const n = NODES[STOPS[dest].node];
-    g.strokeStyle = `rgba(194,53,43,${0.4 + 0.6 * Math.abs(Math.sin(state.t * 4))})`; g.lineWidth = 3;
-    g.beginPath(); g.arc(X(n[0]), Z(n[1]), 2.2 * sc, 0, Math.PI * 2); g.stroke();
-  }
-  // 自分(三角形が進む向き)
+  // 行き先(テーブル以外)
+  if (target && !target.startsWith('t')) { const n = NODES[STOPS[target].node]; g.strokeStyle = `rgba(216,56,44,${0.35 + 0.65 * pulse})`; g.lineWidth = 3 * ui; g.beginPath(); g.arc(X(n[0]), Z(n[1]), (1.6 + pulse * 0.5) * sc, 0, Math.PI * 2); g.stroke(); }
+  // 自分(進む向きの矢印)
   g.save(); g.translate(X(walker.x), Z(walker.z)); g.rotate(-walker.ry);
-  g.fillStyle = '#26c'; g.beginPath(); g.moveTo(0, -2.2 * sc); g.lineTo(1.5 * sc, 1.6 * sc); g.lineTo(-1.5 * sc, 1.6 * sc); g.closePath(); g.fill();
-  g.restore(); g.textAlign = 'start';
+  g.fillStyle = '#2266cc33'; g.beginPath(); g.arc(0, 0, 2.2 * sc, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#2266cc'; g.strokeStyle = '#fff'; g.lineWidth = 2 * ui; g.beginPath(); g.moveTo(0, -1.9 * sc); g.lineTo(1.3 * sc, 1.3 * sc); g.lineTo(0, 0.6 * sc); g.lineTo(-1.3 * sc, 1.3 * sc); g.closePath(); g.fill(); g.stroke();
+  g.restore(); g.textAlign = 'start'; g.textBaseline = 'alphabetic';
+  setText($('rmap-kit'), `🍳 料理 ${rest.readyCount()}・汚れ器具 ${rest.cookDirty}`);
+  setText($('rmap-wash'), `🧽 洗済 鉄板${rest.wash.clean} 器具${rest.wash.cleanK} 皿${rest.wash.cleanS}`);
   // 文字: いまの状態
   let label;
   if (run.msg && state.t - run.msgT < 2.5) label = run.msg;

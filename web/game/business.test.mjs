@@ -71,7 +71,7 @@ assert.ok(bad.visits <= 6, '片づけないと、席は1回しか使えないは
 // ---- 作り直し: 運ぶ途中でなくなった注文は、もう一度作る ----
 {
   const r = new Restaurant([1], rng, { flow: true, T: { enter: 0 } });
-  r.arrive(2); r.update(0.1); const tb = r.byId(1);
+  r.arrive(1); r.update(0.1); const tb = r.byId(1);
   assert.equal(tb.phase, 'wait'); // サラダを取って、注文した
   while (!r.readyCount()) r.update(0.1);
   const [o] = r.takeReady(1);
@@ -81,5 +81,46 @@ assert.ok(bad.visits <= 6, '片づけないと、席は1回しか使えないは
   for (let i = 0; i < 200; i++) r.update(0.1);
   assert.equal(r.readyCount(), 1);
   assert.equal(r.ironTotal(), IRON_TOTAL);
+}
+// ---- 1人に1皿: 3人の組は3皿を頼み、全部そろってから食べる。冷めたら3枚とも交換する ----
+{
+  const r = new Restaurant([1], () => 0.1, { flow: true, T: { enter: 0 } });
+  r.arrive(3); r.update(0.1); const tb = r.byId(1);
+  assert.equal(r.ordersOf(tb).length, 3); assert.ok(r.ordersOf(tb).every((o) => o.kind === 'meal'));
+  for (let i = 0; i < 400 && r.readyCount() < 3; i++) r.update(0.1);
+  const os = r.takeReady(3); assert.equal(os.length, 3);
+  r.serve(1); r.serve(1); assert.equal(tb.phase, 'wait'); assert.equal(r.servedOf(tb), 2);
+  assert.equal(r.ironTotal(), IRON_TOTAL - 1); // 1枚は運んでいる途中
+  r.serve(1); assert.equal(tb.phase, 'eat'); assert.equal(tb.eatQty, 3);
+  tb.cold = true; tb.timer = 1000;
+  assert.ok(r.takeCold(1) && r.takeCold(1) && r.takeCold(1)); assert.ok(!r.takeCold(1));
+  for (let k = 0; k < 3; k++) r.dropCold(1);
+  for (let i = 0; i < 100 && r.readyCount() < 3; i++) r.update(0.1);
+  for (const o of r.takeReady(3)) { assert.ok(o.swap); r.serve(1); }
+  assert.equal(tb.phase, 'eat'); assert.equal(tb.cold, false);
+  tb.timer = 0; r.update(0.1); assert.equal(tb.dirty.p, 3);
+}
+
+// ---- 平日のランチ(練習): 2人までの組。傾きの閾値がゆるい ----
+{
+  const b = new Business(STAGES[0], rng);
+  for (let i = 0; i < 300; i++) assert.ok(b.groupSize() <= 2);
+  assert.ok(STAGES[0].tutorial && STAGES[0].tilt.dead > 20 && STAGES[0].tilt.danger > 13);
+}
+// ---- 肉の日: 5・6人の組が来る。座れるのは、大きな席だけ ----
+{
+  assert.equal(STAGES[4].name, '肉の日'); assert.equal(STAGES[4].layout, 'meat');
+  const b = new Business(STAGES[4], rng), seen = new Set();
+  for (let i = 0; i < 500; i++) seen.add(b.groupSize());
+  assert.ok(seen.has(5) && seen.has(6) && !seen.has(7));
+  const specs = [{ id: 1, min: 1, cap: 4 }, { id: 5, min: 5, cap: 6 }, { id: 11, min: 1, cap: 1 }];
+  const r = new Restaurant(specs, rng, { flow: true, T: { enter: 0 } });
+  assert.equal(r.freeTableFor(1).id, 11);   // 1人は、カウンター席から
+  assert.equal(r.freeTableFor(3).id, 1);
+  assert.equal(r.freeTableFor(4).id, 1);    // 4人は、大きな席には座らない
+  assert.equal(r.freeTableFor(6).id, 5);
+  r.arrive(6); r.update(0.1);
+  assert.equal(r.byId(5).size, 6);
+  r.update(0.1); assert.equal(r.byId(5).phase, 'wait'); assert.equal(r.ordersOf(r.byId(5)).length, 6); // 1人に1皿で、6皿(飲み物なら6杯)
 }
 console.log('business tests passed');

@@ -1,8 +1,9 @@
 // 店内の 3D(床、壁、キッチン、洗い場、ボックス席、人)と、店の状態(Restaurant)に合わせた見た目の更新
 import * as THREE from './lib/three.module.js';
-import { ROOM, TABLES, FLOOR_Y, KITCHEN, WASH, COUNTER_Z, COUNTER_TOP, BOOTH, ZONES, SALAD, OUTSIDE, guestPath } from './stage.js';
+import { ROOM, TABLES, FLOOR_Y, KITCHEN, WASH, COUNTER_Z, COUNTER_TOP, BOOTH, BAR_SEAT, ZONES, SALAD, OUTSIDE, guestPath } from './stage.js';
 import { makeItemMesh, setPelletHot } from './props.js';
 import { SLOTS, CLEAN_MAX } from './restaurant.js';
+import { makePerson, makeGuest, walkPose, SKINS, HAIRS } from './people.js';
 
 const std = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...extra });
 
@@ -12,40 +13,6 @@ function textTexture(text, w, h, { font = 'bold 120px sans-serif', color = '#5a4
   if (bg) { g.fillStyle = bg; g.fillRect(0, 0, w, h); }
   g.fillStyle = color; g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, w / 2, h / 2 + 6);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
-}
-
-// ---- 人(簡単な形): 前は +z。seated なら、原点が座面 ----
-const SKINS = [0xf0c8a0, 0xe5b48a, 0xd39b73, 0xf6d6b8];
-const SHIRTS = [0x4a7fb5, 0xc2543b, 0x5a9a5a, 0x8a5aa8, 0xd4a030, 0x4a4a5a, 0xd0708a];
-const HAIRS = [0x2a1d12, 0x4a3020, 0x1b1b1b, 0x8a6a3a, 0x6a6a6a];
-function makePerson({ shirt, skin, hair, hat = null, apron = false, seated = false, bun = false, scarf = null }) {
-  const g = new THREE.Group();
-  const shirtM = std(shirt), skinM = std(skin, { roughness: 0.7 });
-  const baseY = seated ? 0 : 0.9;
-  if (!seated) for (const sx of [-0.17, 0.17]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.9, 0.3), std(0x35384a)); l.position.set(sx, 0.45, 0); g.add(l); }
-  else for (const sx of [-0.17, 0.17]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.9), std(0x35384a)); l.position.set(sx, 0.12, 0.45); g.add(l); }
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.33, 0.5, 6, 14), shirtM); torso.position.y = baseY + 0.58; g.add(torso);
-  if (apron) { const a = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.7, 0.08), std(0xf4f4f4)); a.position.set(0, baseY + 0.5, 0.3); g.add(a); }
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 20, 16), skinM); head.position.y = baseY + 1.45; g.add(head);
-  const hairM = new THREE.Mesh(new THREE.SphereGeometry(0.31, 20, 16, 0, Math.PI * 2, 0, Math.PI * 0.62), std(hair)); hairM.position.set(0, baseY + 1.47, -0.03); g.add(hairM);
-  for (const sx of [-0.1, 0.1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), std(0x1a1a1a)); e.position.set(sx, baseY + 1.47, 0.27); g.add(e); }
-  if (bun) { const b = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 12), std(hair)); b.position.set(0, baseY + 1.82, -0.12); g.add(b); }
-  if (scarf) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.325, 20, 16, 0, Math.PI * 2, 0, Math.PI * 0.42), std(scarf)); s.position.set(0, baseY + 1.5, -0.02); g.add(s); }
-  if (hat === 'chef') {
-    const h1 = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.25, 0.3, 20), std(0xffffff)); h1.position.y = baseY + 1.88; g.add(h1);
-    const h2 = new THREE.Mesh(new THREE.SphereGeometry(0.31, 16, 12), std(0xffffff)); h2.position.y = baseY + 2.1; h2.scale.y = 0.7; g.add(h2);
-  }
-  // 腕(右腕は動かせる)
-  const arms = [];
-  for (const sx of [-1, 1]) {
-    const pivot = new THREE.Group(); pivot.position.set(sx * 0.42, baseY + 0.98, 0);
-    const a = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.7, 10), shirtM); a.position.y = -0.33; pivot.add(a);
-    const hnd = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 10), skinM); hnd.position.y = -0.7; pivot.add(hnd);
-    if (seated) pivot.rotation.x = -0.9;
-    g.add(pivot); arms.push(pivot);
-  }
-  g.userData.armL = arms[0]; g.userData.armR = arms[1];
-  return g;
 }
 
 // 折れ線の道に沿って d だけ進んだ点と、その向き。道の終わりを越えたら null
@@ -125,10 +92,16 @@ export class RestaurantView {
     for (const sx of [-1, 1]) box(0.3, 4.4, 0.34, std(0x8a5a2b), sx * 1.55, FLOOR_Y + 2.2, ROOM.z1 + 0.2); // 入口の枠
     box(3.4, 0.3, 0.34, std(0x8a5a2b), 0, FLOOR_Y + 4.25, ROOM.z1 + 0.2);
     box(2.8, 4.1, 0.06, new THREE.MeshStandardMaterial({ color: 0xbfe0f0, roughness: 0.1, transparent: true, opacity: 0.3, depthWrite: false }), 0, FLOOR_Y + 2.05, ROOM.z1 + 0.2); // ガラス戸
-    box(5, CH, 1.3, counterMat, 12.5, FLOOR_Y + CH / 2, 11.2); box(5.05, 0.06, 1.35, steel, 12.5, FLOOR_Y + CH + 0.03, 11.2);
-    box(0.9, 0.5, 0.6, std(0x333a44), 13.5, COUNTER_TOP + 0.3, 11.2);
+    box(3, CH, 1.3, counterMat, 15, FLOOR_Y + CH / 2, 11.2); box(3.05, 0.06, 1.35, steel, 15, FLOOR_Y + CH + 0.03, 11.2); // レジ
+    box(0.9, 0.5, 0.6, std(0x333a44), 15.5, COUNTER_TOP + 0.3, 11.2);
+    // 窓ぎわのカウンター(カウンター席。お客さんは窓の外を向いて座る)
+    {
+      const x0 = 3.3, x1 = 11.9, w = x1 - x0, cz = BAR_SEAT.counterZ, d = BAR_SEAT.counterD, top = -0.5;
+      box(w, 0.08, d, std(0xb98552), (x0 + x1) / 2, top - 0.04, cz);
+      box(w, top - FLOOR_Y - 0.08, 0.12, std(0x6f4a2a), (x0 + x1) / 2, (top + FLOOR_Y - 0.08) / 2, cz + d / 2 - 0.06);
+    }
     box(4, 0.5, 1.0, std(0x6e2f22), -12, FLOOR_Y + 0.25, 12.8); box(4, 0.9, 0.2, std(0x6e2f22), -12, FLOOR_Y + 0.85, 13.4);
-    for (const px of [-15.5, 15.5, -18, 18]) { cyl(0.45, 0.35, 0.8, std(0x9a6a44), px, FLOOR_Y + 0.4, 12.6, 16); const f = new THREE.Mesh(new THREE.SphereGeometry(0.8, 14, 12), std(0x3f8a45)); f.position.set(px, FLOOR_Y + 1.5, 12.6); add(f); }
+    for (const px of [-15.5, -18, 18]) { cyl(0.45, 0.35, 0.8, std(0x9a6a44), px, FLOOR_Y + 0.4, 12.6, 16); const f = new THREE.Mesh(new THREE.SphereGeometry(0.8, 14, 12), std(0x3f8a45)); f.position.set(px, FLOOR_Y + 1.5, 12.6); add(f); }
     for (const z of [1, 8]) for (const sx of [-1, 1]) box(0.1, 2.4, 5, new THREE.MeshBasicMaterial({ color: 0xcfe8f5 }), sx * (ROOM.x1 - 0.1), FLOOR_Y + 3.0, z);
 
     // カウンターに出る料理(出来上がり)
@@ -168,7 +141,7 @@ export class RestaurantView {
       }
     }
     // キッチン: 使い終わった調理器具の山(カウンターの端)
-    this.cookDirty = [0, 1, 2, 3, 4, 5].map((i) => { const p = makeItemMesh({ kind: 'cook', dirty: true }); p.scale.setScalar(1.25); p.position.set(-4.8 + (i % 2) * 0.5, COUNTER_TOP + 0.06, COUNTER_Z + (Math.floor(i / 2) - 1) * 0.36); p.visible = false; root.add(p); return p; });
+    this.cookDirty = [0, 1, 2, 3, 4, 5].map((i) => { const p = makeItemMesh({ kind: 'cook', dirty: true }); p.scale.setScalar(1.25); p.position.set(-4.55 + (i % 2) * 0.38, COUNTER_TOP + 0.06, COUNTER_Z + (Math.floor(i / 2) - 1) * 0.36); p.visible = false; root.add(p); return p; });
     // 洗い場: 洗う前の調理器具、洗い終わった調理器具、洗う前のサラダ皿、洗い済みのサラダ皿
     this.cookQ = [0, 1, 2, 3, 4, 5].map((i) => { const p = makeItemMesh({ kind: 'cook', dirty: true }); p.scale.setScalar(1.1); p.position.set(-1.8 + (i % 2) * 0.38, COUNTER_TOP + 0.06, COUNTER_Z + (Math.floor(i / 2) - 1) * 0.34); p.visible = false; root.add(p); return p; });
     this.cookClean = [0, 1, 2].map((i) => { const p = makeItemMesh({ kind: 'cook' }); p.scale.setScalar(1.1); p.position.set(-1.0, COUNTER_TOP + 0.06, COUNTER_Z + (i - 1) * 0.34); p.visible = false; root.add(p); return p; });
@@ -179,15 +152,15 @@ export class RestaurantView {
     // 人: シェフ2人、洗い場の人
     const apronWhite = 0xf2f2f2;
     this.chefs = KITCHEN.chefs.map((c, i) => {
-      const p = makePerson({ shirt: apronWhite, skin: SKINS[i], hair: HAIRS[i], hat: 'chef', apron: true });
+      const p = makePerson({ shirt: apronWhite, skin: SKINS[i * 2], hair: HAIRS[i], hat: 'chef', apron: 0xffffff, pants: 0x2b2b30, sleeves: 'long' });
       p.position.set(c.x, FLOOR_Y, c.z); p.rotation.y = 0; root.add(p); return p;
     });
-    this.washer = makePerson({ shirt: 0xc86a8a, skin: SKINS[1], hair: 0x7a7a82, apron: true, bun: true, scarf: 0x6a5ab0 });
+    this.washer = makePerson({ shirt: 0xc86a8a, skin: SKINS[1], hair: 0x7a7a82, apron: 0x3d6fa0, scarf: 0x6a5ab0, pants: 0x4b4f57, gloves: 0xf2c94c });
     this.washer.position.set(WASH.lady.x, FLOOR_Y, WASH.lady.z); this.washer.rotation.y = 0; root.add(this.washer);
     // 店の外: 歩道。席が空くのを待つお客さんは、入口の右側に1列で並ぶ(入口のほうを向く)
     const walk = new THREE.Mesh(new THREE.PlaneGeometry(ROOM.x1 - ROOM.x0 + 12, 7), std(0xa9a49a, { roughness: 1 }));
     walk.rotation.x = -Math.PI / 2; walk.position.set(0, FLOOR_Y - 0.01, ROOM.z1 + 3.6); add(walk);
-    this.makeGuest = (i) => makePerson({ shirt: SHIRTS[(i * 3 + 1) % SHIRTS.length], skin: SKINS[i % SKINS.length], hair: HAIRS[(i * 2) % HAIRS.length], bun: i % 4 === 1 });
+    this.makeGuest = (i) => makeGuest(i + 100);
     this.lobby = [];
     for (let i = 0; i < 16; i++) {
       const w = this.makeGuest(i);
@@ -196,45 +169,86 @@ export class RestaurantView {
     // 歩いているお客さん(入ってくる人・帰る人)。使い回す
     this.walkers = []; this.walkPool = []; this.guestN = 0;
 
-    // ボックス席: テーブルを2つの長椅子ではさむ。お客さんと、テーブルの上の皿
-    const topMat = std(0xb98552), legMat = std(0x6f4a2a), benchMat = std(0x8a3b2a), backMat = std(0x6e2f22);
-    const topY = -0.5;
-    this.tables = {};
-    for (const t of TABLES) {
-      const g = new THREE.Group(); g.position.set(t.x, FLOOR_Y, t.z); root.add(g);
-      const top = new THREE.Mesh(new THREE.BoxGeometry(BOOTH.tableW, 0.1, BOOTH.tableL), topMat); top.position.y = topY - FLOOR_Y - 0.05; g.add(top);
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, topY - FLOOR_Y - 0.1, 12), legMat); leg.position.y = (topY - FLOOR_Y - 0.1) / 2; g.add(leg);
-      const lab = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), new THREE.MeshBasicMaterial({ map: textTexture(String(t.id), 128, 128, { font: 'bold 100px sans-serif', color: '#4a2f16', bg: '#f0d9b0' }) }));
-      lab.rotation.x = -Math.PI / 2; lab.position.set(0, topY - FLOOR_Y + 0.01, 0); g.add(lab);
-      const seatH = BOOTH.seatTop - FLOOR_Y;
-      for (const sx of [-1, 1]) {
-        const base = new THREE.Mesh(new THREE.BoxGeometry(0.85, seatH - 0.06, BOOTH.tableL), std(0x4a2218)); base.position.set(sx * BOOTH.benchX, (seatH - 0.06) / 2, 0); g.add(base);
-        const seat = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, BOOTH.tableL), benchMat); seat.position.set(sx * BOOTH.benchX, seatH - 0.06, 0); g.add(seat);
-        const back = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.95, BOOTH.tableL), backMat); back.position.set(sx * BOOTH.backX, seatH + 0.45, 0); g.add(back);
-      }
-      // お客さん(2〜4人)
-      const seats = [];
-      for (const sx of [-1, 1]) for (const z of [-0.65, 0.65]) seats.push([sx, z]);
-      const people = [0, 3, 1, 2].map((i) => seats[i]).map(([sx, z]) => {
-        const p = makePerson({ shirt: SHIRTS[Math.floor(Math.random() * SHIRTS.length)], skin: SKINS[Math.floor(Math.random() * SKINS.length)], hair: HAIRS[Math.floor(Math.random() * HAIRS.length)], seated: true, bun: Math.random() < 0.15 });
-        p.position.set(sx * BOOTH.benchX, seatH, z); p.rotation.y = -sx * Math.PI / 2; g.add(p);
-        return p;
-      });
-      // テーブルの上: 食べている料理と、汚れた皿・コップ
-      const ty = topY - FLOOR_Y;
-      const eatMeal = makeItemMesh({ kind: 'meal' }), eatCup = makeItemMesh({ kind: 'cupWater' });
-      eatMeal.scale.setScalar(1.7); eatCup.scale.setScalar(1.8); eatMeal.position.set(0.0, ty, -0.3); eatCup.position.set(0.0, ty, -0.3); eatMeal.visible = eatCup.visible = false; g.add(eatMeal, eatCup);
-      const dirtyP = [0, 1].flatMap((lv) => [[-0.35, -0.9], [0.35, -0.9], [-0.35, 0.9], [0.35, 0.9]].map(([x, z]) => { const p = makeItemMesh({ kind: 'plates', n: 1, dirty: true }); p.scale.setScalar(1.7); p.position.set(x, ty + lv * 0.07, z); p.visible = false; g.add(p); return p; }));
-      const dirtyC = [[0.0, 0.9], [0.0, -0.95]].map(([x, z]) => { const c = makeItemMesh({ kind: 'cupEmpty' }); c.scale.setScalar(1.8); c.position.set(x, ty, z); c.visible = false; g.add(c); return c; });
-      // 注文を待っているしるし(テーブルの上のベル。点滅する)
-      const bellMat = new THREE.MeshBasicMaterial({ color: 0xff9a1e });
-      const bell = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), bellMat); bell.position.set(0.5, ty + 0.0, 0.0); bell.visible = false; g.add(bell);
-      const sp = bell;
-      const spots = [[-0.55, -0.45], [0.55, -0.45], [-0.55, 0.45], [0.55, 0.45]];
-      const saladIn = spots.map(([x, z]) => { const p = makeItemMesh({ kind: 'salad', n: 1 }); p.scale.setScalar(1.6); p.position.set(x, ty, z); p.visible = false; g.add(p); return p; });
-      const saladDirty = spots.map(([x, z]) => { const p = makeItemMesh({ kind: 'salad', n: 1, dirty: true }); p.scale.setScalar(1.6); p.position.set(x, ty, z); p.visible = false; g.add(p); return p; });
-      this.tables[t.id] = { eatMeal, eatCup, dirtyP, dirtyC, saladIn, saladDirty, bubble: sp, people };
+    this.buildTables();
+  }
+
+  // 席(TABLES の並び)を作る。席の並びが変わったら(肉の日)、作り直す
+  buildTables() {
+    if (this.tableRoot) {
+      this.root.remove(this.tableRoot);
+      for (const g of this.tableGeos || []) g.dispose();
     }
+    this.tableRoot = new THREE.Group(); this.root.add(this.tableRoot);
+    this.tableGeos = [];
+    this.tables = {};
+    for (const t of TABLES) this.tables[t.id] = t.kind === 'counter' ? this.makeBarSeat(t) : this.makeBooth(t);
+  }
+
+  // ボックス席: テーブルを2つの長椅子ではさむ。長椅子に2人ずつ(大きな席は3人ずつ)
+  makeBooth(t) {
+    const geo = (G) => { this.tableGeos.push(G); return G; };
+    const topMat = std(0xb98552), legMat = std(0x6f4a2a), benchMat = std(0x8a3b2a), backMat = std(0x6e2f22);
+    const topY = -0.5, L = t.len;
+    const g = new THREE.Group(); g.position.set(t.x, FLOOR_Y, t.z); this.tableRoot.add(g);
+    const top = new THREE.Mesh(geo(new THREE.BoxGeometry(BOOTH.tableW, 0.1, L)), topMat); top.position.y = topY - FLOOR_Y - 0.05; g.add(top);
+    for (const lz of t.big ? [-L / 4, L / 4] : [0]) {
+      const leg = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.16, 0.16, topY - FLOOR_Y - 0.1, 12)), legMat); leg.position.set(0, (topY - FLOOR_Y - 0.1) / 2, lz); g.add(leg);
+    }
+    const lab = new THREE.Mesh(geo(new THREE.PlaneGeometry(0.9, 0.9)), new THREE.MeshBasicMaterial({ map: textTexture(String(t.id), 128, 128, { font: 'bold 100px sans-serif', color: '#4a2f16', bg: '#f0d9b0' }) }));
+    lab.rotation.x = -Math.PI / 2; lab.position.set(0, topY - FLOOR_Y + 0.01, t.big ? -0.62 : 0); g.add(lab);
+    const seatH = BOOTH.seatTop - FLOOR_Y;
+    for (const sx of [-1, 1]) {
+      const base = new THREE.Mesh(geo(new THREE.BoxGeometry(0.85, seatH - 0.06, L)), std(0x4a2218)); base.position.set(sx * BOOTH.benchX, (seatH - 0.06) / 2, 0); g.add(base);
+      const seat = new THREE.Mesh(geo(new THREE.BoxGeometry(0.9, 0.12, L)), benchMat); seat.position.set(sx * BOOTH.benchX, seatH - 0.06, 0); g.add(seat);
+      const back = new THREE.Mesh(geo(new THREE.BoxGeometry(0.16, 0.95, L)), backMat); back.position.set(sx * BOOTH.backX, seatH + 0.45, 0); g.add(back);
+    }
+    // お客さん: 向かい合わせに座る(2人なら、向かい合う2人)
+    const zs = t.big ? [-1.25, 0, 1.25] : [-0.65, 0.65];
+    const seats = zs.flatMap((z) => [[-1, z], [1, z]]);
+    const people = seats.map(([sx, z], i) => {
+      const p = makeGuest(t.id * 10 + i, true);
+      p.position.set(sx * BOOTH.benchX, seatH, z); p.rotation.y = -sx * Math.PI / 2; g.add(p);
+      return p;
+    });
+    // テーブルの上: 1人に1皿。座っている人の前に置く(人の並びと同じ順)
+    const ty = topY - FLOOR_Y;
+    const front = seats.map(([sx, z]) => [sx * 0.4, z * 0.95]);
+    const at = (m, sc, x, y, z) => { m.scale.setScalar(sc); m.position.set(x, y, z); m.visible = false; g.add(m); return m; };
+    const eatMeal = front.map(([x, z]) => at(makeItemMesh({ kind: 'meal' }), 1.35, x, ty, z));
+    const eatCup = front.map(([x, z]) => at(makeItemMesh({ kind: 'cupWater' }), 1.6, x, ty, z));
+    const dirtyP = [0, 1].flatMap((lv) => front.map(([x, z]) => at(makeItemMesh({ kind: 'plates', n: 1, dirty: true }), 1.35, x, ty + lv * 0.055, z)));
+    const dirtyC = zs.flatMap((z) => [[0, z - 0.3], [0, z + 0.3]]).map(([x, z]) => at(makeItemMesh({ kind: 'cupEmpty' }), 1.5, x, ty, z));
+    // 注文を待っているしるし(テーブルの上のベル。点滅する)
+    const bell = new THREE.Mesh(geo(new THREE.SphereGeometry(0.16, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2)), new THREE.MeshBasicMaterial({ color: 0xff9a1e }));
+    bell.position.set(0.5, ty, t.big ? -0.62 : 0); bell.visible = false; g.add(bell);
+    const spots = front.map(([x, z]) => [x * 1.05, z + (z < 0 ? -0.45 : 0.45)]); // サラダ皿は、料理の横(テーブルの端寄り)
+    const saladIn = spots.map(([x, z]) => at(makeItemMesh({ kind: 'salad', n: 1 }), 1.2, x, ty, z));
+    const saladDirty = spots.map(([x, z]) => at(makeItemMesh({ kind: 'salad', n: 1, dirty: true }), 1.2, x, ty, z));
+    return { eatMeal, eatCup, dirtyP, dirtyC, saladIn, saladDirty, bubble: bell, people };
+  }
+
+  // カウンター席: 丸い椅子に1人。窓のほうを向いて座り、料理は前のカウンターに置く
+  makeBarSeat(t) {
+    const geo = (G) => { this.tableGeos.push(G); return G; };
+    const g = new THREE.Group(); g.position.set(t.x, FLOOR_Y, t.z); this.tableRoot.add(g);
+    const seatH = BOOTH.seatTop - FLOOR_Y, ty = -0.5 - FLOOR_Y, cz = BAR_SEAT.counterZ - t.z;
+    const stool = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.32, 0.3, 0.12, 20)), std(0x8a3b2a)); stool.position.y = seatH - 0.06; g.add(stool);
+    const post = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.06, 0.06, seatH - 0.1, 10)), std(0x555a60, { metalness: 0.5, roughness: 0.4 })); post.position.y = (seatH - 0.1) / 2; g.add(post);
+    const foot = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.26, 0.28, 0.05, 16)), std(0x555a60, { metalness: 0.5, roughness: 0.4 })); foot.position.y = 0.025; g.add(foot);
+    const p = makeGuest(t.id * 10, true); p.position.set(0, seatH, 0); p.rotation.y = 0; g.add(p);
+    const lab = new THREE.Mesh(geo(new THREE.PlaneGeometry(0.42, 0.42)), new THREE.MeshBasicMaterial({ map: textTexture(t.name, 128, 128, { font: 'bold 64px sans-serif', color: '#4a2f16', bg: '#f0d9b0' }) }));
+    lab.rotation.x = -Math.PI / 2; lab.position.set(-0.55, ty + 0.01, cz + 0.2); g.add(lab);
+    const at = (m, sc, x, y, z) => { m.scale.setScalar(sc); m.position.set(x, y, z); m.visible = false; g.add(m); return m; };
+    const mz = cz - 0.1;
+    const eatMeal = [at(makeItemMesh({ kind: 'meal' }), 1.35, 0, ty, mz)];
+    const eatCup = [at(makeItemMesh({ kind: 'cupWater' }), 1.6, 0.45, ty, mz)];
+    const dirtyP = [0, 1].map((lv) => at(makeItemMesh({ kind: 'plates', n: 1, dirty: true }), 1.35, 0, ty + lv * 0.055, mz));
+    const dirtyC = [at(makeItemMesh({ kind: 'cupEmpty' }), 1.5, 0.45, ty, mz)];
+    const saladIn = [at(makeItemMesh({ kind: 'salad', n: 1 }), 1.2, -0.5, ty, mz - 0.1)];
+    const saladDirty = [at(makeItemMesh({ kind: 'salad', n: 1, dirty: true }), 1.2, -0.5, ty, mz - 0.1)];
+    const bell = new THREE.Mesh(geo(new THREE.SphereGeometry(0.13, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2)), new THREE.MeshBasicMaterial({ color: 0xff9a1e }));
+    bell.position.set(0.55, ty, cz + 0.3); bell.visible = false; g.add(bell);
+    return { eatMeal, eatCup, dirtyP, dirtyC, saladIn, saladDirty, bubble: bell, people: [p] };
   }
 
   clearGuests() { for (const w of this.walkers) { w.m.visible = false; this.walkPool.push(w.m); } this.walkers = []; }
@@ -262,7 +276,7 @@ export class RestaurantView {
       if (!p) { w.m.visible = false; this.walkers.splice(this.walkers.indexOf(w), 1); this.walkPool.push(w.m); continue; }
       w.m.visible = w.d >= 0;
       w.m.position.set(p.x, FLOOR_Y + Math.abs(Math.sin(w.d * 3)) * 0.06, p.z); w.m.rotation.y = Math.atan2(p.dx, p.dz);
-      w.m.userData.armL.rotation.x = Math.sin(w.d * 3) * 0.4; w.m.userData.armR.rotation.x = -Math.sin(w.d * 3) * 0.4;
+      walkPose(w.m, w.d * 3.2);
     }
     rest.counter.forEach((o, i) => { const s = this.slots[i]; s.meal.visible = !!o && o.kind === 'meal'; s.cup.visible = !!o && o.kind === 'cupWater'; });
     rest.chefs.forEach((c, i) => {
@@ -289,8 +303,12 @@ export class RestaurantView {
       const v = this.tables[tb.id];
       const n = tb.phase === 'empty' || tb.arriveLeft > 0 ? 0 : tb.size; // 席まで歩いている間は、まだ座っていない
       v.people.forEach((p, i) => { p.visible = i < n; });
-      v.eatMeal.visible = tb.phase === 'eat' && tb.eatKind === 'meal'; v.eatCup.visible = tb.phase === 'eat' && tb.eatKind === 'cupWater';
-      if (v.eatMeal.visible) setPelletHot(v.eatMeal, !tb.cold);
+      // 食べている料理(人数分)。そろうのを待っている間は、届いた分だけ。冷めて交換中の鉄板は、下げた分だけ消える
+      const ords = rest.ordersOf ? rest.ordersOf(tb) : [];
+      const kind = tb.phase === 'wait' ? ords[0]?.kind : tb.eatKind;
+      const shown = tb.phase === 'eat' ? tb.eatQty || 1 : tb.phase === 'swap' ? (tb.eatQty || 1) - tb.swapN + (tb.back || 0) : tb.phase === 'wait' ? rest.servedOf(tb) : 0;
+      v.eatMeal.forEach((m, i) => { m.visible = kind === 'meal' && i < shown; if (m.visible) setPelletHot(m, !(tb.cold || tb.phase === 'swap') || (tb.phase === 'swap' && i < (tb.back || 0))); });
+      v.eatCup.forEach((m, i) => { m.visible = kind === 'cupWater' && i < shown; });
       v.dirtyP.forEach((p, i) => { p.visible = i < tb.dirty.p; }); v.dirtyC.forEach((c, i) => { c.visible = i < tb.dirty.c; });
       const sIn = ['wait', 'eat', 'swap'].includes(tb.phase) ? tb.inuse : 0;
       v.saladIn.forEach((p, i) => { p.visible = i < sIn; }); v.saladDirty.forEach((p, i) => { p.visible = i < tb.dirty.s; });

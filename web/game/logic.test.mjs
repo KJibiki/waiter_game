@@ -51,4 +51,13 @@ import { loadAngle, tilt, mag, Judge, itemMass, ease, MASS, X0 } from './logic.j
 }
 // ease は 0〜1 に収まる
 assert.equal(ease(-1), 0); assert.equal(ease(2), 1); assert.equal(ease(0.5), 0.5);
+// ステージごとの閾値(練習のステージは、ゆるい)
+{
+  const j = new Judge({ danger: 17, dead: 27 });
+  assert.equal(j.step({ x: 22, z: 0 }, 0.1), null);
+  assert.equal(j.step({ x: 0, z: 27 }, 0.1), 'instant');
+  const k = new Judge({ danger: 17, dead: 27 });
+  for (let i = 0; i < 25; i++) k.step({ x: 18, z: 0 }, 0.1);
+  assert.equal(k.over, 'danger');
+}
 console.log('logic tests passed');

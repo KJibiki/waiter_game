@@ -37,14 +37,15 @@ export function tilt(R, P) { return { x: R.x - P.x, z: R.z - P.z }; }
 export function mag(v) { return Math.hypot(v.x, v.z); }
 
 export class Judge {
-  constructor() { this.dangerT = 0; this.over = null; }
+  // lim: ステージごとの傾きの閾値 { danger: 危険域の下限, dead: 即ゲームオーバー }(省略時は DANGER_MIN / DEAD)
+  constructor(lim = {}) { this.dangerT = 0; this.over = null; this.danger = lim.danger ?? DANGER_MIN; this.dead = lim.dead ?? DEAD; }
   // G: ゲーム上のお盆の傾き。Gmax: 直近の最大の傾きの大きさ(省略時は G の大きさ)
   step(G, dt, Gmax) {
     if (this.over) return this.over;
     const m = mag(G);
     const peak = Gmax === undefined ? m : Math.max(m, Gmax);
-    if (peak >= DEAD) { this.over = 'instant'; return this.over; }
-    if (m >= DANGER_MIN) {
+    if (peak >= this.dead) { this.over = 'instant'; return this.over; }
+    if (m >= this.danger) {
       this.dangerT += dt;
       if (this.dangerT >= DANGER_SEC) this.over = 'danger';
     } else {
