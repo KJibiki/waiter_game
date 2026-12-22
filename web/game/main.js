@@ -450,7 +450,7 @@ function reset() {
   state.gameId++; state.t = 0; state.served = 0; state.bussed = 0; state.loss = { meal: 0, clean: 0, dirty: 0, pts: 0 }; state.judge = new Judge(lim()); state.graceT = 0; state.phase = 'play'; runReset(); rig.position.set(NODES.K[0], 0, NODES.K[1]); rig.rotation.y = walker.ry;
   setP(0, 0);
   fx.clearFx(); fx.stopConfetti(); state.peakOn = false; clearTimeout(resultTimer);
-  fx.banner('🏮', '営業開始', `${STAGES[stageIdx].name}(${STAGES[stageIdx].clock.join('〜')})`, 'good', 2.2); sfx.open();
+  fx.sign('open', `${STAGES[stageIdx].name}  ${STAGES[stageIdx].clock.join('〜')}`, { onFlip: () => sfx.flip() }); sfx.open();
 }
 function clearTray() {
   for (const it of state.items) { it.mesh.parent && it.mesh.parent.remove(it.mesh); it.mark && it.mark.parent && it.mark.parent.remove(it.mark); }
@@ -522,7 +522,7 @@ function showResult(clear, title, msg, first = false) {
 function finishGame(clear, title, msg, first = false) {
   const { score, stars } = showResult(clear, title, msg, first), gid = state.gameId;
   fx.clearFx();
-  if (clear) { fx.stamp('閉店!', 'good', lines.pick(lines.CLEAR_SUB)); sfx.fanfare(); fx.confetti(120, 'sides'); }
+  if (clear) { fx.sign('close', lines.pick(lines.CLEAR_SUB), { hold: 1.2, onFlip: () => { sfx.flip(); fx.confetti(120, 'sides'); } }); sfx.fanfare(); }
   else { fx.stamp('ゲームオーバー', 'bad', lines.pick(lines.OVER_SUB[biz.overReason()] || lines.OVER_SUB.drop)); sfx.gameover(); }
   clearTimeout(resultTimer);
   resultTimer = setTimeout(() => {
@@ -533,7 +533,7 @@ function finishGame(clear, title, msg, first = false) {
     for (let i = 0; i < stars; i++) setTimeout(() => { if (gid !== state.gameId) return; st[i].classList.add('on'); sfx.star(i); }, 350 + i * 380);
     setTimeout(() => { fx.countUp($('result-pts'), score, 1100, (v) => v.toLocaleString()); }, 300);
     for (const b of $('result-stats').querySelectorAll('b')) fx.countUp(b, +b.dataset.v, 800, (v) => `${v}${b.dataset.u}`);
-  }, clear ? 2300 : 1900);
+  }, clear ? 3100 : 1900);
 }
 $('btn-start').addEventListener('click', () => { initAudio(); showScreen('stage'); });
 $('btn-options').addEventListener('click', () => openSettings());
@@ -977,7 +977,7 @@ function drawRestaurantMap() {
   const W = Math.round(cw * dpr), H = Math.round(W * (MAPV.z1 - MAPV.z0) / (MAPV.x1 - MAPV.x0));
   if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
   const g = cv.getContext('2d'), sc = W / (MAPV.x1 - MAPV.x0), ui = W / 314; // ui: 文字の大きさの倍率
-  const X = (x) => (x - MAPV.x0) * sc, Z = (z) => (z - MAPV.z0) * sc, F = (px, w = 800) => `${w} ${px * ui}px "Hiragino Maru Gothic ProN", sans-serif`;
+  const X = (x) => (x - MAPV.x0) * sc, Z = (z) => (z - MAPV.z0) * sc, F = (px, w = 800) => `${w} ${px * ui * 1.35}px "Hiragino Maru Gothic ProN", sans-serif`;
   const pulse = Math.abs(Math.sin(state.t * 4));
   g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H); g.textAlign = 'center'; g.textBaseline = 'middle';
   // 床と壁
@@ -1034,9 +1034,9 @@ function drawRestaurantMap() {
       }
     }
     // 名前と、料理の届いた数
-    g.fillStyle = st === 'eat' ? '#fff' : '#2b2118'; g.font = F(bar ? 7.5 : 10);
-    g.fillText(bar ? t.name : String(t.id), x, z - (bar ? 0 : 0.35 * sc));
-    if (!bar && st === 'wait') { const os = rest.ordersOf(tb), sv = os.filter((o) => o.state === 'served').length; g.font = F(7); g.fillText(`${sv}/${os.length}`, x, z + 0.65 * sc); }
+    g.fillStyle = st === 'eat' ? '#fff' : '#2b2118'; g.font = F(bar ? 9 : 11);
+    g.fillText(bar ? t.name.slice(1) : String(t.id), x, z - (bar ? 0 : 0.35 * sc));
+    if (!bar && st === 'wait') { const os = rest.ordersOf(tb), sv = os.filter((o) => o.state === 'served').length; g.font = F(8.5); g.fillText(`${sv}/${os.length}`, x, z + 0.65 * sc); }
     else if (!bar && st === 'cold') { g.font = F(9); g.fillText('🧊', x, z + 0.7 * sc); }
     // 片づけ物(赤い丸に数)
     if (dirty > 0) { const bx = x + hw * sc, bz = z - hl * sc, r = (bar ? 0.62 : 0.85) * sc; g.fillStyle = '#d8382c'; g.beginPath(); g.arc(bx, bz, r, 0, Math.PI * 2); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 1.2 * ui; g.stroke(); g.fillStyle = '#fff'; g.font = F(bar ? 6.5 : 8); g.fillText(String(dirty), bx, bz + 0.3 * ui); }

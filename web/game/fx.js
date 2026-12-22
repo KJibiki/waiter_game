@@ -27,6 +27,26 @@ export function cutin(text, sub = '', kind = 'peak', sec = 2.0) {
   setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 450); }, sec * 1000);
 }
 
+// ---- 吊り下げの看板(開店・閉店)。上から下りてきて揺れ、くるっと裏返る ----
+// mode: 'open'(準備中 → 営業中)/ 'close'(営業中 → 本日終了)。sub: 看板の下の札。onFlip: 裏返る瞬間に呼ぶ
+const SIGN = {
+  open: [{ en: 'CLOSED', ja: '準備中', cls: 'closed' }, { en: 'OPEN', ja: '営業中', cls: 'open' }],
+  close: [{ en: 'OPEN', ja: '営業中', cls: 'open' }, { en: 'CLOSED', ja: '本日の営業は終了しました', cls: 'closed' }],
+};
+export function sign(mode = 'open', sub = '', { hold = 1.6, onFlip = null } = {}) {
+  const root = $('fx'); if (!root) return;
+  root.querySelectorAll('.signwrap').forEach((e) => e.remove());
+  const [f, b] = SIGN[mode];
+  const face = (x, side) => `<div class="face ${side} ${x.cls}"><b>${x.en}</b><span>${x.ja}</span></div>`;
+  const el = document.createElement('div');
+  el.className = 'signwrap';
+  el.innerHTML = `<div class="sign"><i class="nail"></i><i class="cord l"></i><i class="cord r"></i><div class="board">${face(f, 'front')}${face(b, 'back')}</div>${sub ? `<div class="tag">${sub}</div>` : ''}</div>`;
+  root.appendChild(el);
+  const FLIP = 900; // 下りてきてから裏返るまで(ミリ秒)
+  setTimeout(() => { el.classList.add('flip'); onFlip && onFlip(); }, FLIP);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 500); }, FLIP + 700 + hold * 1000);
+}
+
 // ---- 画面のふちを光らせる ----
 export function flash(color = '#c2352b', strong = false) {
   const el = $('fxflash'); if (!el) return;
@@ -62,7 +82,7 @@ export function stamp(text, kind = 'good', sub = '') {
   root.appendChild(el);
   return () => el.remove();
 }
-export function clearFx() { const root = $('fx'); if (root) root.querySelectorAll('.stamp, .banner, .float, .cutin').forEach((e) => e.remove()); bannerEl = null; }
+export function clearFx() { const root = $('fx'); if (root) root.querySelectorAll('.stamp, .banner, .float, .cutin, .signwrap').forEach((e) => e.remove()); bannerEl = null; }
 
 // ---- 紙吹雪 ----
 const COLORS = ['#e2672e', '#f0c040', '#3a8d4b', '#3a6d8d', '#c04fd8', '#ff8fa3', '#ffffff'];

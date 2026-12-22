@@ -116,6 +116,8 @@ export function createSfx(ctx, getLevel = () => 1) {
     doorbell: play(() => { const t = now(); [[f('A5') * 2, 0], [f('E5') * 2, 0.13], [f('A5') * 2, 0.32], [f('E5') * 2, 0.42]].forEach(([fr, d], i) => bell({ t: t + d, freq: fr, ratio: 2.41, index: 2.2, vol: i < 2 ? 0.11 : 0.06, dur: 0.9, wet: 0.4 })); hiss({ t, dur: 0.15, vol: 0.06, freq: 3000, q: 1, wet: 0.2 }); }),
     // 営業開始: 拍子木(カン、カン、カカカカッ)と、太鼓
     open: play(() => { const t = now(); [0, 0.45, 0.8, 0.9, 0.98, 1.04, 1.09].forEach((d, i) => clack({ t: t + d, vol: i < 2 ? 0.45 : 0.3 })); taiko({ t: t + 1.25, freq: 95, vol: 0.6, dur: 0.7 }); }),
+    // 看板が裏返る: 木の板がくるっと回って、鎖が鳴る
+    flip: play(() => { const t = now(); hiss({ t, dur: 0.25, vol: 0.12, freq: 900, to: 2400, q: 2, a: 0.05, wet: 0.1 }); clack({ t: t + 0.32, vol: 0.3 }); for (let i = 0; i < 3; i++) bell({ t: t + 0.05 + i * 0.07, freq: 3200 + i * 450, ratio: 1.41, index: 0.8, vol: 0.03, dur: 0.12, wet: 0.2 }); }),
     // いらっしゃいませ: ドアベルと、琴の上がる音
     welcome: play(() => { const t = now(); bell({ t, freq: f('A5') * 2, ratio: 2.41, index: 2, vol: 0.09, dur: 0.8 }); [N.D4, N.E4, N.G4, N.A4, N.D5].forEach((n, i) => pluck({ t: t + 0.1 + i * 0.07, freq: NOTE(n), vol: 0.22 })); }),
     // ピークタイム: 太鼓の連打と、金管の上がる音
