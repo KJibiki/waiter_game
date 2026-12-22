@@ -164,8 +164,8 @@ function runReset() {
   Object.assign(walker, { x: NODES.K[0], z: NODES.K[1], ry: yawOf(...START.face), v: 0, pts: [] });
   Object.assign(run, newRun());
   biz = new Business(STAGES[stageIdx]);
-  const lay = STAGES[stageIdx].layout || 'normal';
-  if (lay !== layoutName) { setLayout(lay); view.buildTables(); } // 肉の日は、席の並びが変わる
+  const lay = STAGES[stageIdx].layout || 'box10';
+  if (lay !== layoutName) { setLayout(lay); view.buildTables(); } // ステージごとに、席の並びが変わる
   Object.assign(rest, newRestaurant()); // 開店のとき、店は空っぽ(お客さんは、これから来る)
   view.clearGuests();
 }
@@ -1020,7 +1020,7 @@ function drawTrayMap() {
 }
 
 // 店内の地図(右上): 自分の位置と道のり、行き先、各テーブルの状態(色・お客さん・片づけ物)
-const MAPV = { x0: -14.6, x1: 16.6, z0: -11.6, z1: 14.9 }; // 地図に出す範囲(m)
+const MAPV = { x0: -20.2, x1: 20.2, z0: -11.6, z1: 14.9 }; // 地図に出す範囲(m)
 const TCOL = { empty: '#ece4d3', think: '#d7ecc9', salad: '#7ccf5a', wait: '#f4b740', eat: '#9a6a44', cold: '#5fc6ea' };
 function rrect(g, x, y, w, h, r) { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); }
 function drawRestaurantMap() {

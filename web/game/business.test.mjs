@@ -101,19 +101,23 @@ assert.ok(bad.visits <= 6, '片づけないと、席は1回しか使えないは
   tb.timer = 0; r.update(0.1); assert.equal(tb.dirty.p, 3);
 }
 
-// ---- 平日のランチ(練習): 2人までの組。傾きの閾値がゆるい ----
+// ---- 組の人数: 1人(カウンター)・2〜4人(ボックス)・5・6人(大きな席)。ボックスの人数の割合はステージごと ----
 {
-  const b = new Business(STAGES[0], rng);
-  for (let i = 0; i < 300; i++) assert.ok(b.groupSize() <= 2);
+  const count = (st, n = 4000) => { const b = new Business(st, rng), c = {}; for (let i = 0; i < n; i++) { const k = b.groupSize(); c[k] = (c[k] || 0) + 1; } return c; };
+  const c1 = count(STAGES[0]);
+  assert.ok(!c1[5] && !c1[6] && c1[1] > 0);
+  const box1 = c1[2] + c1[3] + c1[4];
+  assert.ok(Math.abs(c1[3] / box1 - 0.4) < 0.05 && Math.abs(c1[4] / box1 - 0.3) < 0.05);
+  const c5 = count(STAGES[4]), box5 = c5[2] + c5[3] + c5[4];
+  assert.ok(Math.abs(c5[4] / box5 - 0.8) < 0.05 && c5[2] / box5 < 0.1);
+  assert.ok(c5[5] > 0 && c5[6] > 0 && !c5[7]);
   assert.ok(STAGES[0].tutorial && STAGES[0].tilt.dead > 20 && STAGES[0].tilt.danger > 13);
+  // ステージ2〜5: 傾きの判定が、少しずつ厳しくなる
+  for (let i = 2; i < 5; i++) assert.ok(STAGES[i].tilt.danger < STAGES[i - 1].tilt.danger && STAGES[i].tilt.dead < STAGES[i - 1].tilt.dead);
+  assert.deepEqual(STAGES.map((st) => st.layout), ['box10', 'box10', 'box10', 'big2', 'big4']);
 }
-// ---- 肉の日: 5・6人の組が来る。座れるのは、大きな席だけ ----
 {
-  assert.equal(STAGES[4].name, '肉の日'); assert.equal(STAGES[4].layout, 'meat');
-  const b = new Business(STAGES[4], rng), seen = new Set();
-  for (let i = 0; i < 500; i++) seen.add(b.groupSize());
-  assert.ok(seen.has(5) && seen.has(6) && !seen.has(7));
-  const specs = [{ id: 1, min: 1, cap: 4 }, { id: 5, min: 5, cap: 6 }, { id: 11, min: 1, cap: 1 }];
+  const specs = [{ id: 1, min: 2, cap: 4 }, { id: 5, min: 5, cap: 6 }, { id: 11, min: 1, cap: 1 }];
   const r = new Restaurant(specs, rng, { flow: true, T: { enter: 0 } });
   assert.equal(r.freeTableFor(1).id, 11);   // 1人は、カウンター席から
   assert.equal(r.freeTableFor(3).id, 1);

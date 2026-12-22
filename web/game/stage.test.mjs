@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { findPath, pathLength, orderStops, Walker, STOPS, routeBetween, yawOf, angDiff, TABLES, NODES, WALK_SPEED, setLayout, tableName, guestPath } from './stage.js';
 
 // 道
-assert.deepEqual(findPath('K', 'W'), ['K', 'B1', 'B2', 'W']);
+assert.deepEqual(findPath('K', 'W'), ['K', 'B2', 'W']);
 assert.deepEqual(findPath('K', 'h2'), ['K', 'B1', 'g1', 'h2']);
 assert.ok(pathLength(findPath('K', 'h1')) < pathLength(findPath('K', 'h4')));
 for (const a of Object.keys(NODES)) for (const b of Object.keys(NODES)) assert.ok(findPath(a, b), `${a}->${b}`);
@@ -11,18 +11,25 @@ for (const a of Object.keys(NODES)) for (const b of Object.keys(NODES)) assert.o
 const o = orderStops([3, 1, 2]);
 assert.deepEqual(o, ['t1', 't2', 't3']);
 assert.deepEqual(orderStops([8, 6]), ['t6', 't8']);
-assert.equal(TABLES.length, 13); // ボックス席8つ + カウンター席5つ
+assert.equal(TABLES.length, 15); // ボックス席10 + カウンター席5
 assert.equal(TABLES.filter((t) => t.kind === 'counter' && t.cap === 1).length, 5);
-assert.equal(tableName(12), 'C2'); assert.equal(STOPS.t12.label, 'カウンター2');
+assert.ok(TABLES.filter((t) => t.kind === 'booth').every((t) => t.min === 2 && t.cap === 4)); // ボックス席に1人では座らない
+assert.equal(tableName(22), 'C2'); assert.equal(STOPS.t22.label, 'カウンター2');
 // カウンター席: 後ろの通路を順にたどる
 assert.deepEqual(findPath('c1', 'c5'), ['c1', 'c2', 'c3', 'c4', 'c5']);
-// 肉の日: 2〜4人の席を2つ崩して、5・6人の席を2つ
-setLayout('meat');
-assert.equal(TABLES.length, 13);
-assert.deepEqual(TABLES.filter((t) => t.cap === 6).map((t) => [t.id, t.min]), [[5, 5], [8, 5]]);
-assert.equal(TABLES.filter((t) => t.kind === 'booth' && t.cap === 4).length, 6);
-for (const t of TABLES) { const p = guestPath(t.id); assert.ok(p.length >= 4 && p[0][1] > 14); } // どの席にも、外から歩いて行ける
-setLayout('normal');
+// ステージ4・5: ボックス席8 + 5・6人の席(2 / 4)
+for (const [lay, big] of [['big2', 2], ['big4', 4]]) {
+  setLayout(lay);
+  assert.equal(TABLES.filter((t) => t.kind === 'booth' && t.cap === 4).length, 8);
+  assert.equal(TABLES.filter((t) => t.min === 5 && t.cap === 6).length, big);
+  for (const t of TABLES) { const p = guestPath(t.id); assert.ok(p.length >= 4 && p[0][1] > 14); } // どの席にも、外から歩いて行ける
+  for (const a of Object.keys(NODES)) for (const b of Object.keys(NODES)) assert.ok(findPath(a, b), `${lay} ${a}->${b}`);
+  // 席どうしが重ならない
+  const bo = TABLES.filter((t) => t.kind === 'booth');
+  for (const a of bo) for (const b of bo) if (a !== b) assert.ok(Math.abs(a.x - b.x) >= 3.7 || Math.abs(a.z - b.z) >= (a.len + b.len) / 2, `${a.name} と ${b.name}`);
+}
+setLayout('box10');
+for (const t of TABLES) { const p = guestPath(t.id); assert.ok(p.length >= 4 && p[0][1] > 14); }
 assert.ok(TABLES.every((t) => t.cap <= 4));
 // サラダバー
 assert.deepEqual(findPath('h1', 'SB'), ['h1', 'g1', 'f1', 'SB']);

@@ -6,13 +6,15 @@
 
 // 時間は秒(現実の時間)。clock は画面に出す店の時刻(始まり、終わり)
 // mass: 物の重さの倍率 / rcap: 載せる物で生まれる傾きの上限(°。これを超える場所には置かない)
-// groups: 1組の人数と、その割合 / tilt: 傾きの閾値(°。danger = 危険域の下限、dead = 即ゲームオーバー)
-// layout: 席の並び('normal' = ボックス席(2〜4人)8つ + カウンター席5つ、'meat' = ボックス席の2つを5・6人の席にする)
+// guests: お客さんの組の作り方。solo = 1人客(カウンター席)の割合、big = 5・6人の組(大きな席)の割合、
+//   残りは2〜4人の組(ボックス席)で、box = その中の 2人・3人・4人 の割合
+// tilt: 傾きの閾値(°。danger = 危険域の下限、dead = 即ゲームオーバー)
+// layout: 席の並び(stage.js の LAYOUTS。box10 = ボックス席10、big2 = ボックス席8 + 大きな席2、big4 = ボックス席8 + 大きな席4)
 // rest: 店の時間の設定(restaurant.js の T を上書き。eat = 食べる時間)/ foodOut: 料理を載せたまま落としたら、1回でゲームオーバー
 export const STAGES = [
   {
     id: 1, name: '平日のランチ', clock: ['11:00', '14:00'], tutorial: true, // 練習: 2人までの組だけ。傾きの閾値がゆるい
-    groups: [[1, 0.4], [2, 0.6]], tilt: { danger: 17, dead: 27 },
+    layout: 'box10', guests: { solo: 0.25, box: [[2, 0.3], [3, 0.4], [4, 0.3]] }, tilt: { danger: 17, dead: 27 },
     open: 30, business: 170, closing: 40,                // 合計 4 分
     interval: { open: 26, business: 22, peak: 7 }, rush: 5, // お客さん(1組)が来る間隔の平均(秒)。rush: ピークの始まりに、続けて来る組の数
     peak: [0.35, 0.7],                                   // 営業の中で、混む時間(割合)
@@ -23,6 +25,7 @@ export const STAGES = [
   },
   {
     id: 2, name: '平日のディナー', clock: ['17:00', '21:00'],
+    layout: 'box10', guests: { solo: 0.25, box: [[2, 0.25], [3, 0.4], [4, 0.35]] }, tilt: { danger: 12.5, dead: 19.5 },
     open: 30, business: 190, closing: 40,                // 約 4.5 分
     interval: { open: 25, business: 21, peak: 6 }, rush: 6,
     peak: [0.3, 0.7],
@@ -33,6 +36,7 @@ export const STAGES = [
   },
   {
     id: 3, name: '休日のランチ', clock: ['11:00', '15:00'],
+    layout: 'box10', guests: { solo: 0.2, box: [[2, 0.15], [3, 0.35], [4, 0.5]] }, tilt: { danger: 12, dead: 19 },
     open: 30, business: 220, closing: 50,                // 5 分
     interval: { open: 28, business: 24, peak: 5.5 }, rush: 7,
     peak: [0.3, 0.7],
@@ -43,6 +47,7 @@ export const STAGES = [
   },
   {
     id: 4, name: '休日のディナー', clock: ['17:00', '22:00'],
+    layout: 'big2', guests: { solo: 0.2, big: 0.12, box: [[2, 0.1], [3, 0.25], [4, 0.65]] }, tilt: { danger: 11.5, dead: 18.5 },
     open: 30, business: 250, closing: 50,                // 5.5 分
     interval: { open: 28, business: 24, peak: 5 }, rush: 7,
     peak: [0.25, 0.75],
@@ -52,8 +57,8 @@ export const STAGES = [
     rest: { eat: [15, 23] },
   },
   {
-    id: 5, name: '肉の日', clock: ['11:00', '21:00'], layout: 'meat', foodOut: true, // 5・6人の組が来る(大きな席が2つ)。料理を落としたら即アウト
-    groups: [[1, 0.12], [2, 0.3], [3, 0.2], [4, 0.16], [5, 0.12], [6, 0.1]],
+    id: 5, name: '肉の日', clock: ['11:00', '21:00'], foodOut: true, // 5・6人の組が多い(大きな席が4つ)。料理を落としたら即アウト
+    layout: 'big4', guests: { solo: 0.15, big: 0.2, box: [[2, 0.05], [3, 0.15], [4, 0.8]] }, tilt: { danger: 11, dead: 18 },
     open: 30, business: 280, closing: 50,                // 6 分
     interval: { open: 28, business: 24, peak: 6 }, rush: 7,
     peak: [0.2, 0.8],
@@ -65,7 +70,8 @@ export const STAGES = [
 ];
 
 export const PHASE_LABEL = { open: '開店', business: '営業中', closing: 'ラストオーダー', closed: '閉店' };
-export const GROUP_W = [[1, 0.2], [2, 0.45], [3, 0.25], [4, 0.1]]; // 1組の人数と、その割合(ステージに groups がなければ)
+const GUESTS = { solo: 0.2, big: 0, box: [[2, 0.4], [3, 0.35], [4, 0.25]] }; // ステージに guests がなければ
+const BIG_W = [[5, 0.5], [6, 0.5]];      // 5・6人の組の割合
 export const TILT = { danger: 13, dead: 20 }; // 傾きの閾値(ステージに tilt がなければ)
 
 // 落とした物の種類と、減るスコア(1皿・1枚・1つあたり)
@@ -127,12 +133,14 @@ export class Business {
   }
   gap(mean) { return mean * (0.6 + 0.8 * this.rng()); }
   inPeak(t = this.t) { const k = (t - this.s.open) / this.s.business; return this.phaseAt(t) === 'business' && k >= this.s.peak[0] && k < this.s.peak[1]; }
+  // 1組の人数: まず席の種類(カウンター・ボックス・大きな席)を決め、その中で人数を決める
+  // ピークの間は、1人客が少し多い(カウンター席まで埋まる)
   groupSize() {
-    // ピークは、1人のお客さんも多い(カウンター席まで埋まる)
-    if (this.inPeak() && this.rng() < (this.s.peakSolo ?? 0.35)) return 1;
-    let r = this.rng();
-    for (const [n, w] of this.s.groups || GROUP_W) { if (r < w) return n; r -= w; }
-    return 2;
+    const g = this.s.guests || GUESTS, solo = this.inPeak() ? Math.min(0.6, g.solo + 0.1) : g.solo, big = g.big || 0;
+    const r = this.rng();
+    if (r < solo) return 1;
+    const pick = (ws) => { let x = this.rng() * ws.reduce((a, [, w]) => a + w, 0); for (const [n, w] of ws) { if (x < w) return n; x -= w; } return ws.at(-1)[0]; };
+    return r < solo + big ? pick(BIG_W) : pick(g.box);
   }
 
   // 時間を進める。rest.arrive(n) でお客さんを来させる。出来事(段階の変わり目)を返す

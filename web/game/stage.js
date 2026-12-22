@@ -8,24 +8,52 @@ export const ROOM = { x0: -20, x1: 20, z0: -14, z1: 14 };
 //   奥の壁ぎわ: キッチン(左)と洗い場(右)が、1本のカウンターに並ぶ
 //   カウンターの前の通路 → ボックス席(2列×4。まん中の通路ではさむ) → 手前の通路 → 入口(手前のまん中)
 //   入口の左にサラダバー、右に窓ぎわのカウンター席(5席。窓の外を向いて座る)
-// 通路の交点
-//   B1〜B3: 奥の通路から、ボックス席の間を通って、まん中の通路へ抜ける道
-//   h1〜h4: まん中の通路で、各列のボックス席の前に立つ場所。g1〜g3: 席の間の道との交点
-//   f1〜f3: 手前の通路。c1〜c5: カウンター席の後ろ
-const BX = [-10.5, -3.5, 3.5, 10.5];         // ボックス席の列(x)
+// 通路の交点(席の並びによって変わる。setLayout で作り直す)
+//   B1…: 奥の通路から、ボックス席の間を通って、まん中の通路へ抜ける道(席の列の間)
+//   h1…: まん中の通路で、各列のボックス席の前に立つ場所。g1…: 席の間の道との交点
+//   hl / hr: 壁ぎわの大きな席(5・6人)の前。f1…: 手前の通路。c1〜c5: カウンター席の後ろ
 const CX = [4.2, 5.9, 7.6, 9.3, 11.0];       // カウンター席(x)
-export const NODES = {
-  K: [-8, -5.4], W: [0.5, -5.4], B1: [-7, -5.4], B2: [0, -5.4], B3: [7, -5.4],
-  h1: [BX[0], 2], g1: [-7, 2], h2: [BX[1], 2], g2: [0, 2], h3: [BX[2], 2], g3: [7, 2], h4: [BX[3], 2],
-  f1: [-7, 8], f2: [0, 8], f3: [7, 8],
-  SB: [-5.5, 9.6], // サラダバーの前
-  ...Object.fromEntries(CX.map((x, i) => ['c' + (i + 1), [x, 9.7]])),
+const SIDE_X = 16.3;                          // 壁ぎわの大きな席(x の大きさ)
+// 席の並び(ステージごと)
+//   box10: 2〜4人のボックス席10(5列 × 2)
+//   big2 : 2〜4人のボックス席8(4列 × 2)+ 5・6人の席2(左右の壁ぎわ、奥)
+//   big4 : 2〜4人のボックス席8(4列 × 2)+ 5・6人の席4(左右の壁ぎわ、奥と手前)
+// どの並びにも、カウンター席5(1人)
+export const LAYOUTS = {
+  box10: { cols: [-12, -6, 0, 6, 12], side: [] },
+  big2: { cols: [-10.5, -3.5, 3.5, 10.5], side: [[-1, 'back'], [1, 'back']] },
+  big4: { cols: [-10.5, -3.5, 3.5, 10.5], side: [[-1, 'back'], [1, 'back'], [-1, 'front'], [1, 'front']] },
 };
-const EDGES = [['K', 'B1'], ['B1', 'B2'], ['B2', 'W'], ['W', 'B3'],
-  ['B1', 'g1'], ['B2', 'g2'], ['B3', 'g3'],
-  ['h1', 'g1'], ['g1', 'h2'], ['h2', 'g2'], ['g2', 'h3'], ['h3', 'g3'], ['g3', 'h4'],
-  ['g1', 'f1'], ['g2', 'f2'], ['g3', 'f3'], ['f1', 'f2'], ['f2', 'f3'],
-  ['f1', 'SB'], ['f2', 'SB'], ['f2', 'c1'], ['f3', 'c3'], ['c1', 'c2'], ['c2', 'c3'], ['c3', 'c4'], ['c4', 'c5']];
+export const NODES = {};
+const EDGES = [];
+const lanesOf = (cols) => cols.slice(1).map((x, i) => (x + cols[i]) / 2);
+function buildGraph(L) {
+  for (const k of Object.keys(NODES)) delete NODES[k];
+  EDGES.length = 0;
+  const lanes = lanesOf(L.cols), chain = (names) => { const o = names.slice().sort((a, b) => NODES[a][0] - NODES[b][0]); for (let i = 1; i < o.length; i++) EDGES.push([o[i - 1], o[i]]); };
+  Object.assign(NODES, { K: [-8, -5.4], W: [0.5, -5.4], SB: [-5.5, 9.6] });
+  L.cols.forEach((x, i) => { NODES['h' + (i + 1)] = [x, 2]; });
+  lanes.forEach((x, i) => { NODES['B' + (i + 1)] = [x, -5.4]; NODES['g' + (i + 1)] = [x, 2]; NODES['f' + (i + 1)] = [x, 8]; EDGES.push(['B' + (i + 1), 'g' + (i + 1)], ['g' + (i + 1), 'f' + (i + 1)]); });
+  CX.forEach((x, i) => { NODES['c' + (i + 1)] = [x, 9.7]; });
+  const mid = [...L.cols.map((_, i) => 'h' + (i + 1)), ...lanes.map((_, i) => 'g' + (i + 1))];
+  if (L.side.some(([sx]) => sx < 0)) { NODES.hl = [-SIDE_X, 2]; mid.push('hl'); }
+  if (L.side.some(([sx]) => sx > 0)) { NODES.hr = [SIDE_X, 2]; mid.push('hr'); }
+  chain(['K', 'W', ...lanes.map((_, i) => 'B' + (i + 1))]);   // 奥の通路
+  chain(mid);                                                    // まん中の通路
+  chain(lanes.map((_, i) => 'f' + (i + 1)));                    // 手前の通路
+  chain(CX.map((_, i) => 'c' + (i + 1)));                       // カウンター席の後ろ
+  const fs = lanes.map((x, i) => ['f' + (i + 1), x]);
+  for (const [n, x] of fs) if (x >= -10 && x <= 0) EDGES.push([n, 'SB']);                 // サラダバーへ
+  const f0 = fs.filter(([, x]) => x >= 0).sort((a, b) => a[1] - b[1])[0]; EDGES.push([f0[0], 'c1']); // 入口の右から、カウンター席へ
+  const fr = fs.at(-1), cn = CX.map((x, i) => ['c' + (i + 1), Math.abs(x - fr[1])]).sort((a, b) => a[1] - b[1])[0][0];
+  if (fr[0] !== f0[0]) EDGES.push([fr[0], cn]);
+  for (const k of Object.keys(adj)) delete adj[k];
+  for (const [a, b] of EDGES) {
+    const d = Math.hypot(NODES[a][0] - NODES[b][0], NODES[a][1] - NODES[b][1]);
+    (adj[a] ||= []).push([b, d]); (adj[b] ||= []).push([a, d]);
+  }
+}
+const adj = {};
 
 // サラダバーは入口の近く(左手前)。カウンターに向かって、手前(+z)を向いて立つ
 export const SALAD = { x: -5.5, z: 11.4, w: 4.4, d: 1.2 };
@@ -36,27 +64,30 @@ export const BIG_L = 3.8; // 5・6人のボックス席(長椅子に3人ずつ)�
 // 窓ぎわのカウンター席: 椅子の位置(z)と、カウンターの奥行きのまん中
 export const BAR_SEAT = { z: 11.3, counterZ: 12.35, counterD: 0.9 };
 
-// 席の並び。kind: 'booth'(ボックス席)/ 'counter'(カウンター席)。min〜cap 人の組が座る
-//   ボックス席8つ: 奥の列(1〜4)は、まん中の通路から奥を向き、手前の列(5〜8)は手前を向いて立つ
-//   カウンター席5つ(番号 11〜15。C1〜C5 と呼ぶ): 1人のお客さん。後ろの通路から、窓のほうを向いて立つ
-// layout = 'meat'(肉の日): 2〜4人の席を2つ(5 と 8)崩して、5・6人の大きな席にする
+// 席: kind: 'booth'(ボックス席)/ 'counter'(カウンター席)。min〜cap 人の組が座る
+//   ボックス席: 奥の列は、まん中の通路から奥を向き、手前の列は手前を向いて立つ。2〜4人(1人では座らない)
+//   大きな席(5・6人): 長椅子に3人ずつ。左右の壁ぎわ
+//   カウンター席5つ(番号 21〜25。C1〜C5 と呼ぶ): 1人のお客さん。後ろの通路から、窓のほうを向いて立つ
 export const TABLES = [];
-function buildTables(layout) {
-  const out = [];
-  BX.forEach((x, i) => out.push({ id: i + 1, kind: 'booth', x, z: -0.3, len: BOOTH.tableL, stop: 'h' + (i + 1), face: [0, -1], min: 1, cap: 4 }));
-  BX.forEach((x, i) => {
-    const big = layout === 'meat' && (i === 0 || i === 3), len = big ? BIG_L : BOOTH.tableL;
-    out.push({ id: i + 5, kind: 'booth', x, z: 3.0 + len / 2, len, stop: 'h' + (i + 1), face: [0, 1], min: big ? 5 : 1, cap: big ? 6 : 4, big });
-  });
-  CX.forEach((x, i) => out.push({ id: 11 + i, kind: 'counter', x, z: BAR_SEAT.z, len: 0.6, stop: 'c' + (i + 1), face: [0, 1], min: 1, cap: 1 }));
-  for (const t of out) { t.name = t.kind === 'counter' ? `C${t.id - 10}` : `T${t.id}`; t.label = t.kind === 'counter' ? `カウンター${t.id - 10}` : `テーブル${t.id}`; }
+function buildTables(L) {
+  const out = []; let id = 1;
+  L.cols.forEach((x, i) => out.push({ id: id++, kind: 'booth', x, z: -0.3, len: BOOTH.tableL, stop: 'h' + (i + 1), face: [0, -1], min: 2, cap: 4 }));
+  L.cols.forEach((x, i) => out.push({ id: id++, kind: 'booth', x, z: 3.0 + BOOTH.tableL / 2, len: BOOTH.tableL, stop: 'h' + (i + 1), face: [0, 1], min: 2, cap: 4 }));
+  for (const [sx, row] of L.side) {
+    const back = row === 'back';
+    out.push({ id: id++, kind: 'booth', x: sx * SIDE_X, z: back ? 1.0 - BIG_L / 2 : 3.0 + BIG_L / 2, len: BIG_L, stop: sx < 0 ? 'hl' : 'hr', face: [0, back ? -1 : 1], min: 5, cap: 6, big: true });
+  }
+  CX.forEach((x, i) => out.push({ id: 21 + i, kind: 'counter', x, z: BAR_SEAT.z, len: 0.6, stop: 'c' + (i + 1), face: [0, 1], min: 1, cap: 1 }));
+  for (const t of out) { t.name = t.kind === 'counter' ? `C${t.id - 20}` : `T${t.id}`; t.label = t.kind === 'counter' ? `カウンター${t.id - 20}` : `テーブル${t.id}`; }
   return out;
 }
 export let layoutName = null;
-// 席の並びを変える(ステージを始めるとき)。TABLES と STOPS を、その場で書き換える
-export function setLayout(layout = 'normal') {
+// 席の並びを変える(ステージを始めるとき)。通路・TABLES・STOPS を、その場で書き換える
+export function setLayout(layout = 'box10') {
+  const L = LAYOUTS[layout] || LAYOUTS.box10;
   layoutName = layout;
-  TABLES.splice(0, TABLES.length, ...buildTables(layout));
+  buildGraph(L);
+  TABLES.splice(0, TABLES.length, ...buildTables(L));
   for (const k of Object.keys(STOPS)) if (STOPS[k].table) delete STOPS[k];
   for (const t of TABLES) STOPS['t' + t.id] = { name: 't' + t.id, label: t.label, node: t.stop, face: t.face, table: t.id };
 }
@@ -71,7 +102,7 @@ export const COUNTER_TOP = FLOOR_Y + 1.3; // カウンターの天板の高さ
 export const ZONES = {
   kitchen: { x0: -19, x1: -3, z0: -14, z1: -8 },
   wash: { x0: -3, x1: 9, z0: -14, z1: -8 },
-  hall: { x0: -13.5, x1: 13.5, z0: -3.4, z1: 8.6 },
+  hall: { x0: -19, x1: 19, z0: -3.4, z1: 8.6 },
 };
 
 // お客さんの歩く道: 店の外(入口の前) → 入口 → 手前の通路 → 席の間の道 → 席の前。サラダバー・カウンター席・ボックス席をよけて歩く
@@ -80,7 +111,8 @@ export const OUTSIDE = { z: 15.4 }; // 店の外で並ぶ列(入口の右側)
 export function guestPath(tableId) {
   const t = TABLES.find((o) => o.id === tableId);
   if (t.kind === 'counter') return [[0, OUTSIDE.z], [0, 12.6], [1.2, 10.4], [t.x, 10.4], [t.x, t.z - 0.5]];
-  const lane = t.x < -7 ? -7 : t.x < 0 ? (t.x < -5 ? -7 : 0) : t.x > 7 ? 7 : (t.x > 5 ? 7 : 0);
+  const lanes = Object.keys(NODES).filter((k) => /^g\d+$/.test(k)).map((k) => NODES[k][0]);
+  const lane = lanes.reduce((b, x) => (Math.abs(x - t.x) < Math.abs(b - t.x) ? x : b), lanes[0]); // いちばん近い、席の間の道
   const near = t.z + (t.face[1] > 0 ? -1 : 1) * (t.len / 2 + 0.3);
   return [[0, OUTSIDE.z], [0, 12.6], [0, 8], [lane, 8], [lane, 2], [t.x, 2], [t.x, near]];
 }
@@ -93,14 +125,9 @@ export const STOPS = {
 };
 // 停止点が、どの場所(キッチン K / ホール H / 洗い場 W)か
 export const placeOf = (stop) => (stop === 'K' ? 'K' : stop === 'W' ? 'W' : 'H');
-setLayout('normal');
+setLayout('box10');
 
 // ---- 最短の道 ----
-const adj = {};
-for (const [a, b] of EDGES) {
-  const d = Math.hypot(NODES[a][0] - NODES[b][0], NODES[a][1] - NODES[b][1]);
-  (adj[a] ||= []).push([b, d]); (adj[b] ||= []).push([a, d]);
-}
 export function findPath(from, to) {
   const dist = { [from]: 0 }, prev = {}, todo = new Set(Object.keys(NODES));
   while (todo.size) {
