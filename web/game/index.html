@@ -153,6 +153,20 @@
   @keyframes bannerIn { from { transform:translate(-50%,-50%) scale(.2) rotate(-12deg); opacity:0; } to { transform:translate(-50%,-50%) scale(1) rotate(-2deg); opacity:1; } }
   @keyframes bannerOut { to { transform:translate(10%,-50%) scale(.85) rotate(3deg); opacity:0; } }
   @keyframes wobble { 0% { transform:scale(0) rotate(-30deg); } 60% { transform:scale(1.3) rotate(12deg); } 100% { transform:scale(1) rotate(0); } }
+  .cutin { position:absolute; left:-5%; right:-5%; top:42%; height:clamp(120px, 20vh, 190px); transform:translateY(-50%) rotate(-4deg); }
+  .cutin .band { position:absolute; inset:0; background:linear-gradient(#ff9a1f, #e0520a); box-shadow:0 0 0 6px #fff, 0 0 0 12px #2b2118, 0 20px 50px #0008; transform-origin:left center; animation:bandIn .3s cubic-bezier(.3,1,.4,1) both; }
+  .cutin .lines { position:absolute; inset:0; overflow:hidden; opacity:.35; background:repeating-linear-gradient(90deg, transparent 0 40px, #fff 40px 46px, transparent 46px 120px, #fff8 120px 123px); animation:speed .35s linear infinite; }
+  .cutin .txt { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; gap:.35em; white-space:nowrap; font-size:clamp(64px, 11vw, 150px); font-weight:900; letter-spacing:.14em; color:#fff;
+    text-shadow:5px 5px 0 #7a2a00, -2px -2px 0 #7a2a00, 2px -2px 0 #7a2a00, -2px 2px 0 #7a2a00; animation:txtIn .5s .12s cubic-bezier(.2,1.5,.4,1) both; }
+  .cutin .txt i { display:inline-block; width:.16em; height:1em; background:#ffe14d; border:4px solid #7a2a00; border-radius:4px; transform:skewX(-12deg); }
+  .cutin .csub { position:absolute; right:12%; bottom:-38px; font-size:20px; font-weight:900; color:#fff; background:#2b2118; padding:4px 16px; border-radius:10px; animation:txtIn .4s .35s both; }
+  .cutin.out .band, .cutin.out .lines { animation:bandOut .35s ease-in both; }
+  .cutin.out .txt, .cutin.out .csub { animation:txtOut .3s ease-in both; }
+  @keyframes bandIn { from { transform:scaleX(0); } to { transform:scaleX(1); } }
+  @keyframes bandOut { to { transform:scaleY(0); opacity:0; } }
+  @keyframes speed { from { background-position:0 0; } to { background-position:-120px 0; } }
+  @keyframes txtIn { from { transform:translateX(70%) scale(1.4); opacity:0; } to { transform:none; opacity:1; } }
+  @keyframes txtOut { to { transform:translateX(-70%); opacity:0; } }
   .float { position:absolute; transform:translate(-50%,-50%); font-weight:900; white-space:nowrap; text-shadow:0 0 3px #000, 0 2px 0 #000a, 0 0 10px #0008; animation:floatUp 1.4s ease-out both; }
   @keyframes floatUp { 0% { opacity:0; transform:translate(-50%,-20%) scale(.6); } 15% { opacity:1; transform:translate(-50%,-50%) scale(1.15); } 30% { transform:translate(-50%,-60%) scale(1); } 100% { opacity:0; transform:translate(-50%,-260%); } }
   .stamp { position:absolute; left:50%; top:44%; transform:translate(-50%,-50%) rotate(-8deg); text-align:center; animation:stampIn .55s cubic-bezier(.2,1.7,.4,1) both; }

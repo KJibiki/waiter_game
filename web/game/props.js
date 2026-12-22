@@ -73,8 +73,8 @@ export function makeItemMesh(item) {
       if (item.dirty) for (const [dx, dz, r] of [[0.04, 0.03, 0.035], [-0.05, -0.02, 0.025], [0.0, -0.06, 0.02]]) { // こげ・油よごれ
         const sp = new THREE.Mesh(new THREE.CircleGeometry(r, 12), matGrease); sp.rotation.x = -Math.PI / 2; sp.position.set(dx, 0.054 + y0, dz); g.add(sp);
       }
-      const rod = new THREE.Mesh(panRodGeo, matIron); rod.rotation.z = Math.PI / 2 - 0.18; rod.position.set(0.24, 0.06 + y0, 0); g.add(rod);
-      const grip = new THREE.Mesh(panGripGeo, matGrip); grip.rotation.z = Math.PI / 2 - 0.18; grip.position.set(0.4, 0.09 + y0, 0); g.add(grip);
+      const rod = new THREE.Mesh(panRodGeo, matIron); rod.rotation.z = -(Math.PI / 2 - 0.18); rod.position.set(0.24, 0.06 + y0, 0); g.add(rod); // 持ち手は、外へ向かって少し上がる
+      const grip = new THREE.Mesh(panGripGeo, matGrip); grip.rotation.z = -(Math.PI / 2 - 0.18); grip.position.set(0.4, 0.09 + y0, 0); g.add(grip);
     }
   } else {
     const c = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.07, 0.2, 24), matCup); c.position.y = 0.1; g.add(c);

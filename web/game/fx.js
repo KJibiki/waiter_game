@@ -16,6 +16,17 @@ export function banner(icon, title, sub = '', kind = 'info', sec = 2.4) {
   bannerTimer = setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 350); if (bannerEl === el) bannerEl = null; }, sec * 1000);
 }
 
+// ---- 画面いっぱいの帯(カットイン)。ピークタイムなど、大きく知らせる場面 ----
+export function cutin(text, sub = '', kind = 'peak', sec = 2.0) {
+  const root = $('fx'); if (!root) return;
+  root.querySelectorAll('.cutin').forEach((e) => e.remove());
+  const el = document.createElement('div');
+  el.className = `cutin ${kind}`;
+  el.innerHTML = `<div class="band"></div><div class="lines"></div><div class="txt"><i></i>${text}<i></i></div>${sub ? `<div class="csub">${sub}</div>` : ''}`;
+  root.appendChild(el);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 450); }, sec * 1000);
+}
+
 // ---- 画面のふちを光らせる ----
 export function flash(color = '#c2352b', strong = false) {
   const el = $('fxflash'); if (!el) return;
@@ -51,7 +62,7 @@ export function stamp(text, kind = 'good', sub = '') {
   root.appendChild(el);
   return () => el.remove();
 }
-export function clearFx() { const root = $('fx'); if (root) root.querySelectorAll('.stamp, .banner, .float').forEach((e) => e.remove()); bannerEl = null; }
+export function clearFx() { const root = $('fx'); if (root) root.querySelectorAll('.stamp, .banner, .float, .cutin').forEach((e) => e.remove()); bannerEl = null; }
 
 // ---- 紙吹雪 ----
 const COLORS = ['#e2672e', '#f0c040', '#3a8d4b', '#3a6d8d', '#c04fd8', '#ff8fa3', '#ffffff'];

@@ -7,49 +7,19 @@ import { Business, STAGES, PHASE_LABEL, TILT, GROUP_W, fmtClock, fmtLeft } from 
 import { makeItemMesh } from './props.js';
 import { Bgm } from './bgm.js';
 import * as fx from './fx.js';
+import { createSfx } from './sfx.js';
 import * as lines from './lines.js';
 import { TrayController, SimTray, applyAxis, applyZero, calibStats, peakTilt, CALIB_SEC, CALIB_TRIES } from './tray.js';
 
 const $ = (id) => document.getElementById(id);
 const DEG = Math.PI / 180;
 
-// ---------- 音(外部ファイルは使わず、その場で作る) ----------
-let actx = null;
+// ---------- 音(外部ファイルは使わず、その場で合成する。sfx.js) ----------
+let actx = null, sfxEngine = null;
 function initAudio() { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); }
 let sfxLevel = 0.8; // 効果音の音量(設定)
-function tone(freq, dur, type = 'triangle', vol = 0.2, delay = 0) {
-  if (!actx || sfxLevel <= 0) return;
-  vol *= sfxLevel;
-  const t = actx.currentTime + delay;
-  const o = actx.createOscillator(), g = actx.createGain();
-  o.type = type; o.frequency.setValueAtTime(freq, t);
-  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-  o.connect(g).connect(actx.destination); o.start(t); o.stop(t + dur + 0.02);
-}
-function noise(dur, vol, hp, delay = 0) {
-  if (!actx || sfxLevel <= 0) return;
-  vol *= sfxLevel;
-  const t = actx.currentTime + delay;
-  const buf = actx.createBuffer(1, Math.max(1, Math.floor(actx.sampleRate * dur)), actx.sampleRate);
-  const d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-  const s = actx.createBufferSource(); s.buffer = buf;
-  const f = actx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = hp;
-  const g = actx.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-  s.connect(f).connect(g).connect(actx.destination); s.start(t);
-}
-const playPlace = () => { tone(1150, 0.05, 'triangle', 0.25); tone(620, 0.06, 'square', 0.06); noise(0.03, 0.12, 3000); };
-const playBreak = () => { noise(0.4, 0.45, 2200); [2600, 3300, 1900, 2900].forEach((f, i) => tone(f, 0.18, 'sine', 0.12, i * 0.05)); };
-const playServe = () => { tone(660, 0.12, 'sine', 0.15); tone(880, 0.18, 'sine', 0.15, 0.1); };
-// 演出の音
-const playThud = () => { tone(110, 0.25, 'sine', 0.35); tone(70, 0.3, 'triangle', 0.25, 0.02); noise(0.15, 0.25, 200); [1500, 1900].forEach((f, i) => tone(f, 0.08, 'square', 0.05, 0.12 + i * 0.06)); };
-const playSwoosh = () => { noise(0.25, 0.25, 1800); tone(900, 0.12, 'sine', 0.08); tone(600, 0.14, 'sine', 0.08, 0.06); };
-const playChime = (up = true) => { const f = up ? [523, 659, 784] : [784, 622, 523]; f.forEach((v, i) => tone(v, 0.22, 'triangle', 0.16, i * 0.09)); };
-const playBuzz = () => { tone(180, 0.35, 'sawtooth', 0.12); tone(150, 0.4, 'sawtooth', 0.1, 0.12); };
-const playFanfare = () => {
-  [[523, 0], [659, 0.12], [784, 0.24], [1047, 0.36], [784, 0.52], [1047, 0.64]].forEach(([f, d]) => tone(f, 0.2, 'square', 0.07, d));
-  [523, 659, 784, 1047].forEach((f) => tone(f, 1.1, 'triangle', 0.1, 0.8));
-};
-const playStar = (i) => { tone(880 * 2 ** (i * 4 / 12), 0.25, 'sine', 0.2); tone(1760 * 2 ** (i * 4 / 12), 0.2, 'sine', 0.08, 0.04); };
+const sfx = new Proxy({}, { get: (_, name) => (...args) => { if (!actx || sfxLevel <= 0) return; sfxEngine ||= createSfx(actx, () => sfxLevel); sfxEngine[name](...args); } });
+const playPlace = () => sfx.place(), playBreak = () => sfx.shatter(), playServe = () => sfx.serve();
 
 // ---------- 3D の準備 ----------
 const canvas = $('scene');
@@ -472,7 +442,7 @@ function reset() {
   state.gameId++; state.t = 0; state.served = 0; state.bussed = 0; state.judge = new Judge(lim()); state.graceT = 0; state.phase = 'play'; runReset(); rig.position.set(NODES.K[0], 0, NODES.K[1]); rig.rotation.y = walker.ry;
   setP(0, 0);
   fx.clearFx(); fx.stopConfetti(); state.peakOn = false; clearTimeout(resultTimer);
-  fx.banner('🏮', '営業開始', `${STAGES[stageIdx].name}(${STAGES[stageIdx].clock.join('〜')})`, 'good', 2.2); playChime();
+  fx.banner('🏮', '営業開始', `${STAGES[stageIdx].name}(${STAGES[stageIdx].clock.join('〜')})`, 'good', 2.2); sfx.open();
 }
 function clearTray() {
   for (const it of state.items) { it.mesh.parent && it.mesh.parent.remove(it.mesh); it.mark && it.mark.parent && it.mark.parent.remove(it.mark); }
@@ -547,15 +517,15 @@ function showResult(clear, title, msg, first = false) {
 function finishGame(clear, title, msg, first = false) {
   const { score, stars } = showResult(clear, title, msg, first), gid = state.gameId;
   fx.clearFx();
-  if (clear) { fx.stamp('閉店!', 'good', lines.pick(lines.CLEAR_SUB)); playFanfare(); fx.confetti(120, 'sides'); }
-  else { fx.stamp('ゲームオーバー', 'bad', lines.pick(lines.OVER_SUB[biz.overReason(rest)] || lines.OVER_SUB.drop)); [392, 330, 262, 196].forEach((f, i) => tone(f, 0.3, 'triangle', 0.14, 0.3 + i * 0.22)); }
+  if (clear) { fx.stamp('閉店!', 'good', lines.pick(lines.CLEAR_SUB)); sfx.fanfare(); fx.confetti(120, 'sides'); }
+  else { fx.stamp('ゲームオーバー', 'bad', lines.pick(lines.OVER_SUB[biz.overReason(rest)] || lines.OVER_SUB.drop)); sfx.gameover(); }
   clearTimeout(resultTimer);
   resultTimer = setTimeout(() => {
     if (gid !== state.gameId) return;
     fx.clearFx(); showScreen('result');
     if (clear) fx.confetti(180, 'top');
     const st = $('result-stars').querySelectorAll('span');
-    for (let i = 0; i < stars; i++) setTimeout(() => { if (gid !== state.gameId) return; st[i].classList.add('on'); playStar(i); }, 350 + i * 380);
+    for (let i = 0; i < stars; i++) setTimeout(() => { if (gid !== state.gameId) return; st[i].classList.add('on'); sfx.star(i); }, 350 + i * 380);
     setTimeout(() => { fx.countUp($('result-pts'), score, 1100, (v) => v.toLocaleString()); }, 300);
     for (const b of $('result-stats').querySelectorAll('b')) fx.countUp(b, +b.dataset.v, 800, (v) => `${v}${b.dataset.u}`);
   }, clear ? 2300 : 1900);
@@ -638,7 +608,7 @@ function updateItems(dt) {
 // ゲームオーバー(皿を落とした以外: 冷めた料理・帰宅)
 function endGame(reason) {
   bgm.running = false; bgm.stop();
-  state.phase = 'over'; playBreak(); fx.shake(0.12, 0.5); fx.flash('#c2352b', true);
+  state.phase = 'over'; fx.shake(0.12, 0.5); fx.flash('#c2352b', true);
   const L = biz.s.limits;
   const why = reason === 'cold' ? `冷めた料理を ${L.cold} 回、お客さんに食べさせてしまいました。ペレットが冷めたら、キッチンで交換しましょう。`
     : `席が空かずに、${rest.walkouts} 人のお客さんが帰ってしまいました(${L.walkout} 人まで)。食べ終わったテーブルは、早めに片づけましょう。`;
@@ -730,7 +700,7 @@ function tryEvent(type) {
     if (!what.length) return false;
     const g = tb.phase === 'empty' ? { icon: '🚶', quote: lines.pick(lines.PASSERBY), who: '通りがかりの人' } : lines.guestLine('put');
     const from = tb.phase === 'empty' ? `${g.who}が ${tableName(tb.id)} の` : `${tableName(tb.id)} の${g.who}が `;
-    fx.banner(g.icon, `「${g.quote}」`, `${from}${what.join('・')} をお盆に載せてきた`, 'event'); fx.flash('#a040e0'); fx.shake(0.06, 0.35); playThud();
+    fx.banner(g.icon, `「${g.quote}」`, `${from}${what.join('・')} をお盆に載せてきた`, 'event'); fx.flash('#a040e0'); fx.shake(0.06, 0.35); sfx.thud();
     fx.floatText(`+${what.join(' +')}`, '#e8c2ff', 0.5, 0.6, 24);
     return true;
   }
@@ -750,7 +720,7 @@ function tryEvent(type) {
     const meals = its.filter((i) => i.kind === 'meal').length, cups = its.length - meals;
     const took = [meals && `料理${meals}皿`, cups && `飲み物${cups}杯`].filter(Boolean);
     const g = lines.guestLine('grab');
-    fx.banner(g.icon, `「${g.quote}」`, `${tableName(+tid)} の${g.who}が ${took.join('・')} を持っていった`, 'event'); fx.flash('#a040e0'); playSwoosh();
+    fx.banner(g.icon, `「${g.quote}」`, `${tableName(+tid)} の${g.who}が ${took.join('・')} を持っていった`, 'event'); fx.flash('#a040e0'); sfx.swoosh();
     fx.floatText(`−${took.join(' −')}`, '#ffe08a', 0.5, 0.6, 24);
     return true;
   }
@@ -759,10 +729,10 @@ function tryEvent(type) {
   const it = pick(cand), tb = pick(takers.filter((t) => t.id !== it.table).length ? takers.filter((t) => t.id !== it.table) : takers), what = it.kind === 'meal' ? '料理' : '飲み物';
   if (tb.id === it.table) {
     leave(it, () => { rest.serve(tb.id); state.served++; });
-    const g = lines.guestLine('grab'); fx.banner(g.icon, `「${g.quote}」`, `${tableName(tb.id)} の${g.who}が 自分の${what}を持っていった`, 'event'); fx.flash('#a040e0'); playSwoosh(); fx.floatText(`−${what}`, '#ffe08a');
+    const g = lines.guestLine('grab'); fx.banner(g.icon, `「${g.quote}」`, `${tableName(tb.id)} の${g.who}が 自分の${what}を持っていった`, 'event'); fx.flash('#a040e0'); sfx.swoosh(); fx.floatText(`−${what}`, '#ffe08a');
   } else {
     leave(it, () => { if (it.kind === 'meal') tb.dirty.p++; else tb.dirty.c++; rest.requeue(it.table); });
-    const g = lines.guestLine('steal'); fx.banner(g.icon, `「${g.quote}」`, `${tableName(tb.id)} の${g.who}が ${tableName(it.table)} の${what}を持っていった(作り直し)`, 'event'); fx.flash('#a040e0'); playSwoosh(); fx.floatText(`−${what}(作り直し)`, '#ff9a8a');
+    const g = lines.guestLine('steal'); fx.banner(g.icon, `「${g.quote}」`, `${tableName(tb.id)} の${g.who}が ${tableName(it.table)} の${what}を持っていった(作り直し)`, 'event'); fx.flash('#a040e0'); sfx.swoosh(); fx.floatText(`−${what}(作り直し)`, '#ff9a8a');
   }
   return true;
 }
@@ -840,18 +810,18 @@ function step(dt) {
     else {
       state.t += dt;
       for (const p of biz.update(dt, rest)) {
-        if (p === 'business') { fx.banner('🙇', 'いらっしゃいませー!', 'お客さんが増えてきた', 'info', 2); playChime(); }
-        else if (p === 'closing') { fx.banner('🔔', 'ラストオーダー', lines.pick(lines.LAST_SUB), 'bad', 2.6); fx.flash('#c2352b'); [988, 784, 988, 784].forEach((f, i) => tone(f, 0.16, 'square', 0.07, i * 0.18)); }
+        if (p === 'business') { fx.banner('🙇', 'いらっしゃいませー!', 'お客さんが増えてきた', 'info', 2); sfx.welcome(); }
+        else if (p === 'closing') { fx.banner('🔔', 'ラストオーダー', lines.pick(lines.LAST_SUB), 'bad', 2.6); fx.flash('#c2352b'); sfx.lastOrder(); }
       }
       if (inPeak() !== !!state.peakOn) { // 混む時間の始まりと終わり
         state.peakOn = inPeak();
-        if (state.peakOn) { fx.banner('🔥', 'ピークタイム', lines.pick(lines.PEAK_SUB), 'peak', 2.4); fx.flash('#f0a830'); [523, 587, 659, 784, 880].forEach((f, i) => tone(f, 0.12, 'square', 0.06, i * 0.07)); }
-        else if (biz.phase === 'business') { fx.banner('😮‍💨', 'ピークタイム終了', lines.pick(lines.PEAK_END_SUB), 'info', 1.8); }
+        if (state.peakOn) { fx.cutin('ピークタイム', lines.pick(lines.PEAK_SUB), 'peak', 2.2); fx.flash('#f0a830'); sfx.peak(); }
+        else if (biz.phase === 'business') { fx.banner('😮‍💨', 'ピークタイム終了', lines.pick(lines.PEAK_END_SUB), 'info', 1.8); sfx.peakEnd(); }
       }
       rest.update(dt); updateRun(dt); updateItems(dt);
       const ev = biz.dueEvent(); if (ev && tryEvent(ev)) biz.fired();
       const evs = rest.log.splice(0); view.guests(evs, rest);
-      for (const e of evs) if (e.type === 'walkout' && biz.overReason(rest) !== 'walkout') { const g = lines.walkoutLine(); fx.banner(g.icon, `「${g.quote}」`, `${e.n}人が帰ってしまった(帰宅 ${rest.walkouts}/${biz.s.limits.walkout} 人)`, 'bad'); fx.flash('#c2352b'); playBuzz(); }
+      for (const e of evs) if (e.type === 'walkout' && biz.overReason(rest) !== 'walkout') { const g = lines.walkoutLine(); fx.banner(g.icon, `「${g.quote}」`, `${e.n}人が帰ってしまった(帰宅 ${rest.walkouts}/${biz.s.limits.walkout} 人)`, 'bad'); fx.flash('#c2352b'); sfx.doorbell(); }
     }
   }
   R = loadAngle(state.items.filter((i) => i.state === 'landed' || i.state === 'leaving'));
@@ -940,7 +910,7 @@ function drawStatus() {
   lifeRow('lv-drop', biz.drops, L.drop); lifeRow('lv-cold', rest.colds, L.cold); lifeRow('lv-walk', Math.min(rest.walkouts, L.walkout), L.walkout);
   // 増えたら、揺らす・弾ませる
   if (biz.drops > hudPrev.drops) replay($('lv-drop'), 'hit');
-  if (rest.colds > hudPrev.colds) { replay($('lv-cold'), 'hit'); if (state.phase === 'play') { const g = lines.guestLine('cold'); fx.banner(g.icon, `「${g.quote}」`, `冷めた料理を食べさせてしまった(${rest.colds}/${L.cold} 回)`, 'bad'); fx.flash('#3fa8e8'); playBuzz(); } }
+  if (rest.colds > hudPrev.colds) { replay($('lv-cold'), 'hit'); if (state.phase === 'play') { const g = lines.guestLine('cold'); fx.banner(g.icon, `「${g.quote}」`, `冷めた料理を食べさせてしまった(${rest.colds}/${L.cold} 回)`, 'bad'); fx.flash('#3fa8e8'); sfx.cold(); } }
   if (rest.walkouts > hudPrev.walk) replay($('lv-walk'), 'hit');
   const chip = (id, v, prev) => { const b = $(id).querySelector('b'); setText(b, String(v)); if (v > prev) replay($(id), 'bump'); };
   chip('sc-served', state.served, hudPrev.served); chip('sc-bussed', state.bussed, hudPrev.bussed);
@@ -1291,6 +1261,6 @@ applySound();
 
 window.__tray = { tray: trayDev, calib, axisCfg, calibrate, setInputMode, get mode() { return inputMode; }, get needCalib() { return needCalib; } };
 if (MOCK) window.__simTray = trayDev; // テスト用: drop(ms) / spike(x, z, ms) / setTarget(x, z)
-window.__game = { state, reset, setP, run, walker, rig, rest, camera, tryEvent, selectStage, startStage, toTitle, openSettings, closeSettings, settings, get biz() { return biz; }, get paused() { return paused; } };
+window.__game = { state, sfx, reset, setP, run, walker, rig, rest, camera, tryEvent, selectStage, startStage, toTitle, openSettings, closeSettings, settings, get biz() { return biz; }, get paused() { return paused; } };
 window.__bgm = bgm; // テスト用
 requestAnimationFrame(frame);
